@@ -991,7 +991,8 @@ pub struct Config {
     /// Optional independent semantic ranking for deferred tool-search results.
     pub decision_advisor: codex_model_provider::DecisionAdvisorSettings,
     pub model_routing: codex_config::ModelRoutingConfigToml,
-    decision_advisor_source: Option<decision_advisor_current::DecisionAdvisorLocalSource>,
+    #[doc(hidden)]
+    pub decision_advisor_source: Option<decision_advisor_current::DecisionAdvisorLocalSource>,
 
     /// Definition for MCP servers that Codex can reach out to for tool calls.
     pub mcp_servers: Constrained<HashMap<String, McpServerConfig>>,

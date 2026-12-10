@@ -1539,10 +1539,49 @@ impl ChatWidget {
         }
         if lower == "help" {
             self.add_info_message(
-                "Usage: /account [refresh | auto [--force] | retry <name|id> | use <name|id> | strategy [fill-first|earliest-reset|least-used] | <name|id>]"
+                "Usage: /account [refresh | auto [--force] | retry <name|id> | use <name|id> | strategy [fill-first|earliest-reset|least-used] | overage-credits [on|off] | <name|id>]"
                     .to_string(),
                 /*hint*/ None,
             );
+            return;
+        }
+        if lower == "overage-credits"
+            || lower.starts_with("overage-credits ")
+            || lower == "overage_credits"
+            || lower.starts_with("overage_credits ")
+        {
+            let rest = trimmed
+                .split_once(char::is_whitespace)
+                .map(|(_, value)| value.trim())
+                .unwrap_or("");
+            if rest.is_empty() {
+                let state = if self
+                    .config_ref()
+                    .account_pool
+                    .effective_use_overage_credits()
+                {
+                    "on"
+                } else {
+                    "off"
+                };
+                self.add_info_message(
+                    format!(
+                        "Paid overage credits fallback is {state}. Pass on or off to change it."
+                    ),
+                    /*hint*/ None,
+                );
+                return;
+            }
+            let enabled = match rest.to_ascii_lowercase().as_str() {
+                "on" | "true" | "enable" | "enabled" => true,
+                "off" | "false" | "disable" | "disabled" => false,
+                _ => {
+                    self.add_error_message("Usage: /account overage-credits [on|off]".to_string());
+                    return;
+                }
+            };
+            self.app_event_tx
+                .send(AppEvent::UpdateAccountPoolUseOverageCredits { enabled });
             return;
         }
         if lower == "strategy" || lower.starts_with("strategy ") {

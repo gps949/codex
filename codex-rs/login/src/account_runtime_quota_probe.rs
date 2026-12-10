@@ -202,29 +202,40 @@ impl AccountRuntimeStateStore {
         if evidence.ordinary_usage_allowed != Some(true) && !overage_credits_allowed {
             return Ok(false);
         }
-        let parse_window =
-            |window: &RateLimitWindow, allow_full: bool| -> Option<AccountRateLimitWindow> {
-                let resets_at = window
-                    .resets_at
-                    .and_then(|time| DateTime::from_timestamp(time, 0))?;
-                let valid_percent = if allow_full {
-                    (0.0..=100.0).contains(&window.used_percent)
-                } else {
-                    (0.0..100.0).contains(&window.used_percent)
-                };
-                if !window.used_percent.is_finite()
-                    || !valid_percent
-                    || window.window_minutes.is_none_or(|minutes| minutes <= 0)
-                    || resets_at <= probe.started_at
-                {
-                    return None;
-                }
-                Some(AccountRateLimitWindow {
-                    used_percent: window.used_percent,
-                    resets_at: Some(resets_at),
-                    window_minutes: window.window_minutes,
-                })
+        let parse_ordinary_window = |window: &RateLimitWindow| -> Option<AccountRateLimitWindow> {
+            let resets_at = window
+                .resets_at
+                .and_then(|time| DateTime::from_timestamp(time, 0))?;
+            if !window.used_percent.is_finite()
+                || !(0.0..100.0).contains(&window.used_percent)
+                || window.window_minutes.is_none_or(|minutes| minutes <= 0)
+                || resets_at <= probe.started_at
+            {
+                return None;
+            }
+            Some(AccountRateLimitWindow {
+                used_percent: window.used_percent,
+                resets_at: Some(resets_at),
+                window_minutes: window.window_minutes,
+            })
+        };
+        let parse_overage_window = |window: &RateLimitWindow| -> Option<AccountRateLimitWindow> {
+            if !window.used_percent.is_finite()
+                || !(0.0..=100.0).contains(&window.used_percent)
+                || window.window_minutes.is_some_and(|minutes| minutes <= 0)
+            {
+                return None;
+            }
+            let resets_at = match window.resets_at {
+                Some(time) => Some(DateTime::from_timestamp(time, 0)?),
+                None => None,
             };
+            Some(AccountRateLimitWindow {
+                used_percent: window.used_percent,
+                resets_at,
+                window_minutes: window.window_minutes,
+            })
+        };
         let credits = snapshot
             .credits
             .as_ref()
@@ -234,26 +245,20 @@ impl AccountRuntimeStateStore {
                 balance: credits.balance.clone(),
             });
         let (primary, secondary) = if evidence.ordinary_usage_allowed == Some(true)
-            && let Some(primary) = snapshot
-                .primary
-                .as_ref()
-                .and_then(|window| parse_window(window, /*allow_full*/ false))
-            && let Some(secondary) = snapshot
-                .secondary
-                .as_ref()
-                .and_then(|window| parse_window(window, /*allow_full*/ false))
+            && let Some(primary) = snapshot.primary.as_ref().and_then(parse_ordinary_window)
+            && let Some(secondary) = snapshot.secondary.as_ref().and_then(parse_ordinary_window)
         {
             (Some(primary), Some(secondary))
         } else if overage_credits_allowed {
             let primary = match snapshot.primary.as_ref() {
-                Some(window) => match parse_window(window, /*allow_full*/ true) {
+                Some(window) => match parse_overage_window(window) {
                     Some(parsed) => Some(parsed),
                     None => return Ok(false),
                 },
                 None => None,
             };
             let secondary = match snapshot.secondary.as_ref() {
-                Some(window) => match parse_window(window, /*allow_full*/ true) {
+                Some(window) => match parse_overage_window(window) {
                     Some(parsed) => Some(parsed),
                     None => return Ok(false),
                 },

@@ -2364,6 +2364,33 @@ impl App {
                     }
                 }
             }
+            AppEvent::UpdateAccountPoolUseOverageCredits { enabled } => {
+                self.update_account_pool_use_overage_credits(app_server, enabled);
+            }
+            AppEvent::AccountPoolUseOverageCreditsUpdated { result } => match result {
+                Ok(()) => {
+                    self.refresh_in_memory_config_from_disk_best_effort(
+                        "updating account pool paid overage credits setting",
+                    )
+                    .await;
+                    let enabled = self.config.account_pool.effective_use_overage_credits();
+                    let state = if enabled {
+                        "on (only after all free windows exhaust)"
+                    } else {
+                        "off"
+                    };
+                    self.chat_widget.add_info_message(
+                        format!("Paid overage credits fallback set to {state}."),
+                        /*hint*/ None,
+                    );
+                    self.refresh_account_pool(app_server);
+                }
+                Err(error) => {
+                    self.chat_widget.add_error_message(format!(
+                        "Failed to save paid overage credits setting: {error}"
+                    ));
+                }
+            },
             AppEvent::ApplyBackendBannerFallback { thread_id } => {
                 if self.active_thread_id == Some(thread_id)
                     && self.chat_widget.thread_id() == Some(thread_id)

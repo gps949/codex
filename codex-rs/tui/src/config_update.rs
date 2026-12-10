@@ -163,6 +163,13 @@ pub(crate) fn build_account_pool_rotation_strategy_edits(
     )]
 }
 
+pub(crate) fn build_account_pool_use_overage_credits_edits(enabled: bool) -> Vec<ConfigEdit> {
+    vec![replace_config_value(
+        "account_pool.use_overage_credits",
+        serde_json::json!(enabled),
+    )]
+}
+
 pub(crate) fn build_oss_provider_edit(provider: &str) -> ConfigEdit {
     replace_config_value("oss_provider", serde_json::json!(provider))
 }

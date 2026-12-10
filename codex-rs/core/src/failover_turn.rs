@@ -423,12 +423,26 @@ pub(crate) async fn sync_session_rate_limits_with_active_account(
 
 /// Builds the user-facing message shown when every configured account is unavailable.
 pub(crate) fn pool_exhausted_message(execution_auth: &ExecutionAuth) -> String {
+    let overage_hint = execution_auth
+        .account_pool()
+        .filter(|pool| {
+            !pool.use_overage_credits()
+                && pool.snapshots().iter().any(|snapshot| {
+                    !snapshot.profile.disabled && snapshot.rate_limits.has_usable_credits()
+                })
+        })
+        .map(|_| {
+            " At least one account has paid overage credits available; enable them with `codex account config set use_overage_credits true` or `/account overage-credits on`."
+        })
+        .unwrap_or("");
     match earliest_exhausted_reset(execution_auth) {
         Some(resets_at) => format!(
-            "No configured Codex account is currently available. The earliest quota cooldown ends at {}. If a plan has earned rate-limit reset credits, redeeming one (for example from /status in the TUI or the app) unblocks that account immediately.",
+            "No configured Codex account is currently available. The earliest quota cooldown ends at {}. If a plan has earned rate-limit reset credits, redeeming one (for example from /status in the TUI or the app) unblocks that account immediately.{overage_hint}",
             resets_at.format("%Y-%m-%d %H:%M UTC")
         ),
-        None => "All configured Codex accounts are currently unavailable. Run `codex account list` for details.".to_string(),
+        None => format!(
+            "All configured Codex accounts are currently unavailable. Run `codex account list` for details.{overage_hint}"
+        ),
     }
 }
 

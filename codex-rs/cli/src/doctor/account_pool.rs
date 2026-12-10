@@ -186,6 +186,10 @@ fn account_pool_check_with_install_dir(config: &Config, install_dir: Option<&Pat
         "return to preferred: {}",
         config.account_pool.effective_return_to_preferred()
     ));
+    details.push(format!(
+        "paid overage credits: {}",
+        config.account_pool.effective_use_overage_credits()
+    ));
 
     if let Some(install_dir) = install_dir {
         let packages_dir = install_dir.join(".codex-packages");

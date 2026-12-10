@@ -51,6 +51,16 @@ enum PassOutcome {
     Incomplete,
 }
 
+struct DeferredOverageCandidate {
+    probe: codex_login::AccountQuotaProbe,
+    observed: codex_backend_client::RateLimitsWithResetCredits,
+}
+
+enum ProbeJobOutcome {
+    Verdict(RecoveryProbeVerdict),
+    OverageCandidate(Box<DeferredOverageCandidate>),
+}
+
 /// Rotates through exhausted profiles even when the natural-recovery wait is disabled.
 pub(crate) async fn probe_for_recovery(
     execution_auth: &ExecutionAuth,
@@ -271,7 +281,22 @@ async fn probe_pass(
                             && observed.ordinary_usage_allowed.is_some()
                             && codex_snapshot
                                 .is_some_and(codex_login::snapshot_has_usable_overage_credits);
-                        if observed.ordinary_usage_allowed == Some(true) || credits_can_recover {
+                        let ordinary_has_free_windows = observed.ordinary_usage_allowed
+                            == Some(true)
+                            && codex_snapshot.is_some_and(|snapshot| {
+                                snapshot
+                                    .primary
+                                    .as_ref()
+                                    .is_some_and(|window| window.used_percent < 100.0)
+                                    && snapshot
+                                        .secondary
+                                        .as_ref()
+                                        .is_some_and(|window| window.used_percent < 100.0)
+                            });
+                        if ordinary_has_free_windows
+                            || (observed.ordinary_usage_allowed == Some(true)
+                                && !credits_can_recover)
+                        {
                             let recovered = store
                                 .reconcile_quota_probe(
                                     &pool,
@@ -281,7 +306,7 @@ async fn probe_pass(
                                         ordinary_usage_allowed: observed.ordinary_usage_allowed,
                                         account_id: observed.account_id.as_deref(),
                                         user_id: observed.user_id.as_deref(),
-                                        allow_overage_credits,
+                                        allow_overage_credits: false,
                                     },
                                 )
                                 .ok()
@@ -301,7 +326,14 @@ async fn probe_pass(
                                     quota_owner_key(account, user),
                                 );
                             }
-                            return recovered.then_some(RecoveryProbeVerdict::Recovered);
+                            return recovered.then_some(ProbeJobOutcome::Verdict(
+                                RecoveryProbeVerdict::Recovered,
+                            ));
+                        }
+                        if credits_can_recover {
+                            return Some(ProbeJobOutcome::OverageCandidate(Box::new(
+                                DeferredOverageCandidate { probe, observed },
+                            )));
                         }
                         // A denied ordinary Codex permission is evidence only for this exact seat.
                         // Query success alone, missing owners or model-specific buckets prove nothing.
@@ -327,42 +359,112 @@ async fn probe_pass(
                         } else {
                             false
                         };
-                        Some(if denied {
+                        Some(ProbeJobOutcome::Verdict(if denied {
                             RecoveryProbeVerdict::Rejected
                         } else {
                             RecoveryProbeVerdict::Unknown
-                        })
+                        }))
                     };
-                    let verdict = tokio::time::timeout(Duration::from_secs(3), request)
+                    let outcome = tokio::time::timeout(Duration::from_secs(3), request)
                         .await
                         .ok()
                         .flatten()
-                        .unwrap_or(RecoveryProbeVerdict::Unknown);
-                    (key, verdict)
+                        .unwrap_or(ProbeJobOutcome::Verdict(RecoveryProbeVerdict::Unknown));
+                    (key, outcome)
                 }
                 .boxed()
             })
             .collect();
-        let pass = async {
-            let mut pending = futures::stream::iter(jobs).buffer_unordered(MAX_PROFILES_PER_PASS);
-            while let Some((key, verdict)) = pending.next().await {
-                leader.observe(&key, verdict);
-                if matches!(verdict, RecoveryProbeVerdict::Recovered) {
-                    return true;
+        let mut deferred_overage = Vec::new();
+        let mut pending = futures::stream::iter(jobs).buffer_unordered(MAX_PROFILES_PER_PASS);
+        let mut recovered = false;
+        let mut timed_out = false;
+        loop {
+            let next = tokio::select! {
+                _ = cancellation.cancelled() => return PassOutcome::Incomplete,
+                next = tokio::time::timeout_at(deadline, pending.next()) => next,
+            };
+            match next {
+                Ok(Some((key, ProbeJobOutcome::Verdict(verdict)))) => {
+                    leader.observe(&key, verdict);
+                    if matches!(verdict, RecoveryProbeVerdict::Recovered) {
+                        recovered = true;
+                        break;
+                    }
+                }
+                Ok(Some((key, ProbeJobOutcome::OverageCandidate(candidate)))) => {
+                    deferred_overage.push((key, candidate));
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    timed_out = true;
+                    break;
                 }
             }
-            false
-        };
-        let recovered = tokio::select! {
-            _ = cancellation.cancelled() => return PassOutcome::Incomplete,
-            result = tokio::time::timeout_at(deadline, pass) => match result {
-                Ok(recovered) => recovered,
-                Err(_) => return PassOutcome::Incomplete,
-            },
-        };
+        }
+        drop(pending);
+        if !recovered && !deferred_overage.is_empty() {
+            // Free ordinary quota always takes precedence over paid overage credits. Only commit
+            // an overage-credit candidate after every seat in this pass had a chance to recover
+            // free quota, choosing deterministically by priority.
+            deferred_overage.sort_by(|(left, _), (right, _)| {
+                left.snapshot
+                    .profile
+                    .priority
+                    .cmp(&right.snapshot.profile.priority)
+                    .then_with(|| {
+                        left.snapshot
+                            .profile
+                            .id
+                            .as_str()
+                            .cmp(right.snapshot.profile.id.as_str())
+                    })
+            });
+            for (key, candidate) in deferred_overage {
+                if cancellation.is_cancelled() {
+                    return PassOutcome::Incomplete;
+                }
+                let id = &key.snapshot.profile.id;
+                let reconciled = store
+                    .reconcile_quota_probe(
+                        &pool,
+                        candidate.probe,
+                        AccountQuotaEvidence {
+                            rate_limits: &candidate.observed.rate_limits,
+                            ordinary_usage_allowed: candidate.observed.ordinary_usage_allowed,
+                            account_id: candidate.observed.account_id.as_deref(),
+                            user_id: candidate.observed.user_id.as_deref(),
+                            allow_overage_credits: true,
+                        },
+                    )
+                    .ok()
+                    .filter(|reconciled| *reconciled)
+                    .is_some();
+                if reconciled {
+                    if let Some(snapshot) = pool
+                        .snapshots()
+                        .into_iter()
+                        .find(|snapshot| &snapshot.profile.id == id)
+                        && let (Some(account), Some(user)) = (
+                            candidate.observed.account_id.as_deref(),
+                            candidate.observed.user_id.as_deref(),
+                        )
+                    {
+                        leader.recovered(&key, snapshot, quota_owner_key(account, user));
+                    }
+                    leader.observe(&key, RecoveryProbeVerdict::Recovered);
+                    recovered = true;
+                    break;
+                }
+                leader.observe(&key, RecoveryProbeVerdict::Unknown);
+            }
+        }
         drop(leader);
         if recovered || pool.lease().is_ok() {
             return PassOutcome::Recovered;
+        }
+        if timed_out {
+            return PassOutcome::Incomplete;
         }
         // Reimport concurrent failure/reset/entitlement state before trusting the cached coverage.
         if !store.try_synchronize(&pool).unwrap_or(false) {

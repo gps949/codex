@@ -1081,6 +1081,16 @@ pub(crate) enum AppEvent {
         result: Result<(), String>,
     },
 
+    /// Persist a new `[account_pool].use_overage_credits` value via app-server config writes.
+    UpdateAccountPoolUseOverageCredits {
+        enabled: bool,
+    },
+
+    /// Result of updating the account-pool paid overage credits fallback setting.
+    AccountPoolUseOverageCreditsUpdated {
+        result: Result<(), String>,
+    },
+
     /// Open the authenticated account analytics dashboard.
     OpenAnalytics {
         view: Option<crate::analytics::TokenActivityView>,

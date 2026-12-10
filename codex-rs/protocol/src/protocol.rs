@@ -6407,7 +6407,6 @@ mod tests {
             message: "Run /compact before switching accounts.".into(),
             codex_error_info: Some(CodexErrorInfo::AccountMigrationRequired),
             misalignment: None,
-            rejected_audio_file_ids: Vec::new(),
         });
         let wire = json!({
             "type": "error",

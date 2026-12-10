@@ -708,6 +708,20 @@ async fn statusline_account_pool_item_and_inline_account_commands_work() {
         other => panic!("expected UpdateAccountPoolRotationStrategy, got {other:?}"),
     }
 
+    for (args, expected) in [("overage-credits off", false), ("overage-credits on", true)] {
+        chat.handle_slash_command_with_args_dispatch(
+            crate::slash_command::SlashCommand::Account,
+            args.to_string(),
+            Vec::new(),
+        );
+        match rx.try_recv().expect("account overage credits event") {
+            AppEvent::UpdateAccountPoolUseOverageCredits { enabled } => {
+                assert_eq!(enabled, expected);
+            }
+            other => panic!("expected UpdateAccountPoolUseOverageCredits, got {other:?}"),
+        }
+    }
+
     for subcommand in ["refresh", "overview", "list"] {
         chat.handle_slash_command_with_args_dispatch(
             crate::slash_command::SlashCommand::Account,

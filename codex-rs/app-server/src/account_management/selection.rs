@@ -105,6 +105,7 @@ impl AccountManager {
             codex_login::load_account_pool_for_management(&self.config.auth_config()).await?;
         pool.set_rotation_strategy(settings.effective_rotation_strategy());
         pool.set_return_to_preferred(settings.effective_return_to_preferred());
+        pool.set_use_overage_credits(settings.effective_use_overage_credits());
         context.ensure_current().await?;
         let state = AccountRuntimeStateStore::new(self.config.codex_home.to_path_buf());
         let selected = pool

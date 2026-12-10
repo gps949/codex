@@ -874,3 +874,42 @@ fn overage_credits_recover_exhausted_seat_only_when_allowed_and_unblocked() {
         assert!(fixture.pool.lease().is_ok());
     }
 }
+
+#[test]
+fn overage_credits_recover_weekly_exhausted_seat_even_when_primary_reset_elapsed() {
+    let fixture = Fixture::new();
+    let mut snapshot = fixture.snapshot(fixture.reset);
+    snapshot.primary.as_mut().unwrap().used_percent = 0.0;
+    snapshot.primary.as_mut().unwrap().resets_at =
+        Some((Utc::now() - chrono::Duration::minutes(5)).timestamp());
+    snapshot.secondary.as_mut().unwrap().used_percent = 100.0;
+    snapshot.secondary.as_mut().unwrap().resets_at =
+        Some((Utc::now() + chrono::Duration::days(3)).timestamp());
+    snapshot.credits = Some(codex_protocol::protocol::CreditsSnapshot {
+        has_credits: true,
+        unlimited: false,
+        balance: Some("18.50".into()),
+    });
+
+    assert!(
+        fixture
+            .store
+            .reconcile_quota_probe(
+                &fixture.pool,
+                fixture.probe(),
+                AccountQuotaEvidence {
+                    rate_limits: &[snapshot],
+                    ordinary_usage_allowed: Some(false),
+                    account_id: Some("fixture-account"),
+                    user_id: Some("fixture-owner"),
+                    allow_overage_credits: true,
+                },
+            )
+            .unwrap()
+    );
+    let recovered = fixture.pool.snapshots().remove(0);
+    assert_eq!(recovered.availability, AccountAvailability::Available);
+    assert!(recovered.rate_limits.has_usable_credits());
+    assert_eq!(recovered.rate_limits.secondary.unwrap().used_percent, 100.0);
+    assert!(fixture.pool.lease().is_ok());
+}

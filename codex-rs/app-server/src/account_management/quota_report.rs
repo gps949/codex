@@ -19,6 +19,7 @@ pub(super) fn quota_refresh_report(
     response: &codex_backend_client::RateLimitsWithResetCredits,
     saved: &codex_login::AccountRuntimeProfileState,
     requested_at: DateTime<Utc>,
+    allow_overage_credits: bool,
 ) -> QuotaRefreshReport {
     let snapshot = response
         .rate_limits
@@ -32,16 +33,22 @@ pub(super) fn quota_refresh_report(
                 .is_some_and(|limit| limit.remaining_percent <= 0)
             || snapshot.rate_limit_reached_type.is_some()
     });
-    let overage_credits_usable =
+    let has_usable_overage_credits =
         snapshot.is_some_and(codex_login::snapshot_has_usable_overage_credits);
+    let overage_credits_usable = allow_overage_credits && has_usable_overage_credits;
     if (response.ordinary_usage_allowed == Some(false) && !overage_credits_usable) || restricted {
         return QuotaRefreshReport {
             outcome: QuotaRefreshOutcome::Denied,
             message: if response.ordinary_usage_allowed == Some(false) {
-                "Backend denies ordinary usage; cached percentages do not grant permission. Wait for reset or inspect available reset credits."
+                if !allow_overage_credits && has_usable_overage_credits && !restricted {
+                    "Backend denies ordinary usage; paid overage credits are available if `account_pool.use_overage_credits` is enabled."
+                } else {
+                    "Backend denies ordinary usage; cached percentages do not grant permission. Wait for reset or inspect available reset credits."
+                }
             } else {
                 "Backend reports a quota or workspace restriction. Inspect account access or reset credits before retrying."
-            }.into(),
+            }
+            .into(),
         };
     }
     let windows = [

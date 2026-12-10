@@ -538,3 +538,111 @@ async fn final_recovery_recovers_exhausted_seat_with_paid_overage_credits_when_e
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn final_recovery_prefers_slower_free_quota_over_faster_paid_overage_credits()
+-> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let mut fixture = exhausted_fixture(&server, /*count*/ 2).await?;
+    fixture.config.account_pool.use_overage_credits = Some(true);
+    fixture
+        .execution
+        .account_pool()
+        .expect("pool")
+        .set_use_overage_credits(true);
+    let free_owner = last_candidate_owner(&fixture);
+    let mock_free_owner = free_owner.clone();
+    Mock::given(method("GET"))
+        .and(path("/backend-api/wham/usage"))
+        .respond_with(move |request: &wiremock::Request| {
+            let owner = request
+                .headers
+                .get("authorization")
+                .expect("bound auth")
+                .to_str()
+                .expect("synthetic bearer")
+                .strip_prefix("Bearer ")
+                .expect("bearer");
+            let short_reset = (Utc::now() + chrono::Duration::hours(2)).timestamp();
+            let long_reset = (Utc::now() + chrono::Duration::days(2)).timestamp();
+            if owner == mock_free_owner {
+                // Deliberately slower than the paid-overage seat so concurrent probing must not
+                // short-circuit onto paid credits before the free-quota check finishes.
+                ResponseTemplate::new(/*status*/ 200)
+                    .set_delay(Duration::from_millis(120))
+                    .set_body_json(json!({
+                        "plan_type": "pro",
+                        "account_id": owner,
+                        "user_id": owner,
+                        "rate_limit": {
+                            "allowed": true,
+                            "limit_reached": false,
+                            "primary_window": {
+                                "used_percent": 15,
+                                "limit_window_seconds": 18000,
+                                "reset_after_seconds": 7200,
+                                "reset_at": short_reset
+                            },
+                            "secondary_window": {
+                                "used_percent": 20,
+                                "limit_window_seconds": 604800,
+                                "reset_after_seconds": 172800,
+                                "reset_at": long_reset
+                            }
+                        },
+                        "credits": { "has_credits": false, "unlimited": false, "balance": "0.00" },
+                        "spend_control": { "reached": false }
+                    }))
+            } else {
+                ResponseTemplate::new(/*status*/ 200).set_body_json(json!({
+                    "plan_type": "pro",
+                    "account_id": owner,
+                    "user_id": owner,
+                    "rate_limit": {
+                        "allowed": false,
+                        "limit_reached": true,
+                        "primary_window": {
+                            "used_percent": 100,
+                            "limit_window_seconds": 18000,
+                            "reset_after_seconds": 7200,
+                            "reset_at": short_reset
+                        },
+                        "secondary_window": {
+                            "used_percent": 100,
+                            "limit_window_seconds": 604800,
+                            "reset_after_seconds": 172800,
+                            "reset_at": long_reset
+                        }
+                    },
+                    "credits": { "has_credits": true, "unlimited": false, "balance": "25.00" },
+                    "spend_control": { "reached": false }
+                }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let outcome = probe_for_final_recovery(
+        &fixture.execution,
+        &fixture.config,
+        &CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(outcome, FinalRecoveryOutcome::Recovered);
+    let lease = fixture
+        .execution
+        .active_lease()
+        .expect("recovered free lease");
+    let active_auth = lease
+        .account_lease()
+        .expect("pooled lease")
+        .auth_manager()
+        .auth_cached()
+        .expect("cached auth");
+    assert_eq!(
+        active_auth.get_account_id().as_deref(),
+        Some(free_owner.as_str()),
+        "slower free-quota seat must win over faster paid-overage-credits seat"
+    );
+    Ok(())
+}

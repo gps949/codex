@@ -313,7 +313,11 @@ impl AccountManager {
             .rate_limit_reset_credits
             .as_ref()
             .and_then(|credits| credits.available_count.try_into().ok());
-        let allow_overage_credits = self.config.account_pool.effective_use_overage_credits();
+        let allow_overage_credits = self
+            .current_pool_settings()
+            .await
+            .map(|settings| settings.effective_use_overage_credits())
+            .unwrap_or_else(|_| self.config.account_pool.effective_use_overage_credits());
         let recovered = if let (Some(pool), Some(probe)) = (pool, probe) {
             store.reconcile_quota_probe(
                 pool,
@@ -386,7 +390,7 @@ impl AccountManager {
                 .ok_or_else(|| {
                     anyhow::anyhow!("Account state changed during quota check; refresh to retry")
                 })?;
-            report::quota_refresh_report(&response, &saved, observed_at)
+            report::quota_refresh_report(&response, &saved, observed_at, allow_overage_credits)
         };
         Ok((report, count))
     }

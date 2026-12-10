@@ -350,6 +350,7 @@ pub(crate) async fn run_account_auto(cli_config_overrides: CliConfigOverrides, f
     let strategy = config.account_pool.effective_rotation_strategy();
     pool.set_rotation_strategy(strategy);
     pool.set_return_to_preferred(config.account_pool.effective_return_to_preferred());
+    pool.set_use_overage_credits(config.account_pool.effective_use_overage_credits());
     let selected = if force {
         pool.force_activate_automatic()
     } else {

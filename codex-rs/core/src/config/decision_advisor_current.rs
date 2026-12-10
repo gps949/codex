@@ -12,7 +12,7 @@ use std::io;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct DecisionAdvisorLocalSource {
+pub struct DecisionAdvisorLocalSource {
     pub(super) initial_settings: DecisionAdvisorSettings,
     reload_user_config: bool,
     system_requirements_path: Option<PathBuf>,

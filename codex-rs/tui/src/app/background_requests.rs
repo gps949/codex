@@ -284,6 +284,21 @@ impl App {
         });
     }
 
+    pub(super) fn update_account_pool_use_overage_credits(
+        &mut self,
+        app_server: &AppServerSession,
+        enabled: bool,
+    ) {
+        let request_handle = app_server.request_handle();
+        let app_event_tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let result = update_account_pool_use_overage_credits(request_handle, enabled)
+                .await
+                .map_err(|err| format!("{err:#}"));
+            app_event_tx.send(AppEvent::AccountPoolUseOverageCreditsUpdated { result });
+        });
+    }
+
     pub(super) fn refresh_thread_usage(
         &mut self,
         app_server: &AppServerSession,
@@ -1084,6 +1099,16 @@ async fn update_account_pool_rotation_strategy(
     strategy: codex_config::AccountPoolRotationStrategy,
 ) -> Result<()> {
     let edits = crate::config_update::build_account_pool_rotation_strategy_edits(strategy);
+    crate::config_update::write_config_batch(request_handle, edits)
+        .await
+        .map(|_| ())
+}
+
+async fn update_account_pool_use_overage_credits(
+    request_handle: AppServerRequestHandle,
+    enabled: bool,
+) -> Result<()> {
+    let edits = crate::config_update::build_account_pool_use_overage_credits_edits(enabled);
     crate::config_update::write_config_batch(request_handle, edits)
         .await
         .map(|_| ())
