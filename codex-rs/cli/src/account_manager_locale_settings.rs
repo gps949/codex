@@ -2,8 +2,8 @@
 
 pub(super) fn chinese(english: &str) -> Option<&'static str> {
     Some(match english {
-        "Settings\n1 Rotation strategy  2 Early switch percent  3 Return to preferred\n4 Standby warmup  5 Warmup interval  6 Wait for quota recovery\n7 Maximum waiting minutes  8 Automatic reset credits  9 Credit waiting threshold\nB Balanced preset  L Longer standby preset  J Advanced JSON  Enter returns." => {
-            "设置\n1 账号切换策略  2 提前切换百分比  3 恢复后返回首选账号\n4 备用账号预热  5 预热间隔  6 等待额度恢复\n7 最长等待分钟数  8 自动使用重置券  9 用券前等待阈值\nB 均衡预设  L 持久备用预设  J 高级 JSON  回车返回。"
+        "Settings\n1 Rotation strategy  2 Early switch percent  3 Return to preferred\n4 Standby warmup  5 Warmup interval  6 Wait for quota recovery\n7 Maximum waiting minutes  8 Automatic reset credits  9 Credit waiting threshold\n0 Paid overage credits  B Balanced preset  L Longer standby preset  J Advanced JSON  Enter returns." => {
+            "设置\n1 账号切换策略  2 提前切换百分比  3 恢复后返回首选账号\n4 备用账号预热  5 预热间隔  6 等待额度恢复\n7 最长等待分钟数  8 自动使用重置券  9 用券前等待阈值\n0 付费余额兜底  B 均衡预设  L 持久备用预设  J 高级 JSON  回车返回。"
         }
         "Presets preserve your reset-credit and paid API choices." => {
             "预设保留已有的重置券和付费 API 设置。"
@@ -35,6 +35,9 @@ pub(super) fn chinese(english: &str) -> Option<&'static str> {
         "Choice number (Enter returns)" => "选项编号（回车返回）",
         "Choose a listed number" => "请选择列表中的编号",
         "Type ENABLE to authorize automatic reset-credit use" => "输入 ENABLE 授权自动使用重置券",
+        "Use paid overage credits after all subscription windows are exhausted" => {
+            "所有订阅窗口额度耗尽后，使用账号付费余额兜底"
+        }
         "Return to the preferred account after recovery" => "额度恢复后返回首选账号",
         "Start eligible standby windows with a small quota request" => {
             "使用一个小额度请求启动符合条件的备用账号窗口"

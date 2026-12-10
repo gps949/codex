@@ -40,11 +40,33 @@ pub fn merge_rate_limits_monotonic(
     existing: &AccountRateLimits,
     incoming: AccountRateLimits,
 ) -> AccountRateLimits {
-    if incoming.primary.is_none() && incoming.secondary.is_none() {
+    let incoming_has_credits_meta =
+        incoming.credits.is_some() || incoming.spend_control_reached.is_some();
+    if incoming.primary.is_none() && incoming.secondary.is_none() && !incoming_has_credits_meta {
         return existing.clone();
     }
+    let incoming_is_at_least_as_new = match (existing.observed_at, incoming.observed_at) {
+        (Some(previous), Some(current)) => current >= previous,
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
     let primary_observed_at = incoming.primary_observed_at();
     let secondary_observed_at = incoming.secondary_observed_at();
+    let incoming_observed_at = incoming.observed_at;
+    let credits = if incoming_is_at_least_as_new {
+        incoming.credits.or_else(|| existing.credits.clone())
+    } else {
+        existing.credits.clone().or(incoming.credits)
+    };
+    let spend_control_reached = if incoming_is_at_least_as_new {
+        incoming
+            .spend_control_reached
+            .or(existing.spend_control_reached)
+    } else {
+        existing
+            .spend_control_reached
+            .or(incoming.spend_control_reached)
+    };
     let (primary, primary_observed_at) = merge_window(
         existing.primary.as_ref(),
         incoming.primary,
@@ -62,6 +84,11 @@ pub fn merge_rate_limits_monotonic(
         .into_iter()
         .chain(primary_observed_at)
         .chain(secondary_observed_at)
+        .chain(
+            (incoming_has_credits_meta && incoming_is_at_least_as_new)
+                .then_some(incoming_observed_at)
+                .flatten(),
+        )
         .max();
     let shared_time = primary
         .as_ref()
@@ -77,6 +104,8 @@ pub fn merge_rate_limits_monotonic(
             primary: primary_observed_at,
             secondary: secondary_observed_at,
         }),
+        credits,
+        spend_control_reached,
     }
 }
 

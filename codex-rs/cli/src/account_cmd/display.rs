@@ -73,6 +73,7 @@ pub(super) struct PoolSettings {
     pub rotation_strategy: String,
     pub return_to_preferred: bool,
     pub preemptive_switch: String,
+    pub use_overage_credits: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]

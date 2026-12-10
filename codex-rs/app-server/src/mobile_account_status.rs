@@ -280,6 +280,9 @@ fn detail_at(
             observation_age(observed_at, now),
         ));
     }
+    if let Some(paid_credits) = paid_credits_summary(&account.rate_limits) {
+        lines.push(format!("Paid credits: {paid_credits}"));
+    }
     if let Some(warmup) = &account.window_warmup {
         let observation = codex_login::WindowWarmupObservation {
             outcome: match warmup.outcome {
@@ -358,11 +361,45 @@ pub(crate) fn settings(pool: &codex_config::AccountPoolConfigToml) -> String {
             pool.effective_reset_credit_min_wait_minutes()
         ),
     };
+    let overage_credits = if pool.effective_use_overage_credits() {
+        "on (only after all free windows exhaust)"
+    } else {
+        "off"
+    };
     format!(
-        "Pool settings\nStrategy: {strategy}\nEarly rotation: {early}\nReturn to preferred: {}\nWarmup: {warmup}; every {} min, uses a tiny request\nWait and resume: {resume}\nAuto reset credits: {credits}\n\nControls\n/account overview\n/account refresh [all|<label|@selector>]\n/account enable|disable <label|@selector>\n/account strategy fill-first|earliest-reset|least-used\n/account warmup on|off\n/account resume on|off\n/account wait <minutes: 0..1440>\n/account reset-credits never|when-pool-exhausted\n\nQuota observations are not additive balances. Partial output or unresolved tools may require manual reconciliation.",
+        "Pool settings\nStrategy: {strategy}\nEarly rotation: {early}\nReturn to preferred: {}\nWarmup: {warmup}; every {} min, uses a tiny request\nWait and resume: {resume}\nAuto reset credits: {credits}\nPaid overage credits: {overage_credits}\n\nControls\n/account overview\n/account refresh [all|<label|@selector>]\n/account enable|disable <label|@selector>\n/account strategy fill-first|earliest-reset|least-used\n/account warmup on|off\n/account resume on|off\n/account wait <minutes: 0..1440>\n/account reset-credits never|when-pool-exhausted\n/account overage-credits on|off\n\nQuota observations are not additive balances. Partial output or unresolved tools may require manual reconciliation.",
         pool.effective_return_to_preferred(),
         pool.effective_window_warmup_interval().as_secs() / 60,
     )
+}
+
+fn paid_credits_summary(
+    limits: &codex_app_server_protocol::AccountPoolRateLimits,
+) -> Option<String> {
+    if limits.spend_control_reached == Some(true) {
+        return Some("limit reached".into());
+    }
+    let credits = limits.credits.as_ref()?;
+    if credits.unlimited {
+        return Some("unlimited".into());
+    }
+    if !credits.has_credits {
+        return None;
+    }
+    let trimmed = credits.balance.as_deref().map(str::trim).unwrap_or("");
+    let units = if let Ok(int_value) = trimmed.parse::<i64>()
+        && int_value > 0
+    {
+        Some(int_value.to_string())
+    } else if let Ok(value) = trimmed.parse::<f64>()
+        && value.is_finite()
+        && value > 0.0
+    {
+        Some((value.round() as i64).to_string())
+    } else {
+        None
+    };
+    Some(units.map_or_else(|| "available".into(), |units| format!("{units} credits")))
 }
 
 pub(crate) fn overview(

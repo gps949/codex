@@ -70,6 +70,10 @@ pub struct AccountPoolConfigToml {
     /// natural reset across the pool is within this many minutes (waiting is free). Defaults
     /// to 60.
     pub auto_reset_credit_min_wait_minutes: Option<i64>,
+    /// Continue using an account's paid overage credits (`credits.has_credits` or
+    /// `credits.unlimited`) once regular subscription quota windows across the pool are
+    /// exhausted. Defaults to true.
+    pub use_overage_credits: Option<bool>,
     /// Wait for quota recovery and safely continue an interrupted pooled turn.
     /// Defaults to true; unresolved tool results and visible partial output
     /// still require reconciliation before continuation.
@@ -119,6 +123,10 @@ impl AccountPoolConfigToml {
         self.auto_reset_credit_min_wait_minutes
             .unwrap_or(DEFAULT_RESET_CREDIT_MIN_WAIT_MINUTES)
             .max(0)
+    }
+
+    pub fn effective_use_overage_credits(&self) -> bool {
+        self.use_overage_credits.unwrap_or(true)
     }
 
     pub fn effective_window_warmup(&self) -> bool {
@@ -198,5 +206,15 @@ mod tests {
             config.effective_window_warmup_interval(),
             std::time::Duration::from_secs(5 * 60)
         );
+    }
+
+    #[test]
+    fn use_overage_credits_defaults_on_and_round_trips_toml() {
+        assert!(AccountPoolConfigToml::default().effective_use_overage_credits());
+        let parsed: AccountPoolConfigToml =
+            toml::from_str("use_overage_credits = false").expect("parse use_overage_credits");
+        assert!(!parsed.effective_use_overage_credits());
+        let encoded = toml::to_string(&parsed).expect("serialize use_overage_credits");
+        assert!(encoded.contains("use_overage_credits = false"));
     }
 }

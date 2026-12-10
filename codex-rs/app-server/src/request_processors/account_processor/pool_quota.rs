@@ -100,6 +100,9 @@ pub(super) async fn refresh(
                                 ordinary_usage_allowed: observed.ordinary_usage_allowed,
                                 account_id: observed.account_id.as_deref(),
                                 user_id: observed.user_id.as_deref(),
+                                allow_overage_credits: config
+                                    .account_pool
+                                    .effective_use_overage_credits(),
                             },
                         );
                     }
@@ -119,8 +122,15 @@ pub(super) async fn refresh(
                         primary: snapshot.primary.as_ref().map(window),
                         secondary: snapshot.secondary.as_ref().map(window),
                         observed_at: Some(observed_at),
-
                         window_observed_at: None,
+                        credits: snapshot.credits.as_ref().map(|credits| {
+                            codex_login::AccountCreditsSnapshot {
+                                has_credits: credits.has_credits,
+                                unlimited: credits.unlimited,
+                                balance: credits.balance.clone(),
+                            }
+                        }),
+                        spend_control_reached: snapshot.spend_control_reached,
                     })
                 };
                 let limits = tokio::time::timeout(Duration::from_secs(3), request)

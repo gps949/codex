@@ -291,6 +291,7 @@ impl AccountManager {
             "max_reset_wait_minutes",
             "auto_reset_credits",
             "auto_reset_credit_min_wait_minutes",
+            "use_overage_credits",
         ];
         anyhow::ensure!(
             values.keys().all(|key| allowed.contains(&key.as_str())),

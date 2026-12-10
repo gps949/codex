@@ -3668,6 +3668,8 @@ async fn account_pool_picker_snapshot() {
                     observed_at: Some(now - 24 * 60 * 60),
                     primary_observed_at: Some(now - 24 * 60 * 60),
                     secondary_observed_at: Some(now - 24 * 60 * 60),
+                    credits: None,
+                    spend_control_reached: None,
                 },
                 window_warmup: None,
 

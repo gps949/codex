@@ -123,6 +123,8 @@ fn stale_standby_quota_refresh_candidates_prioritizes_due_resets_and_urgent_stal
             secondary: None,
             observed_at: Some(now),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -137,6 +139,8 @@ fn stale_standby_quota_refresh_candidates_prioritizes_due_resets_and_urgent_stal
             secondary: None,
             observed_at: Some(now - chrono::Duration::hours(2)),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -151,6 +155,8 @@ fn stale_standby_quota_refresh_candidates_prioritizes_due_resets_and_urgent_stal
             secondary: None,
             observed_at: Some(now - chrono::Duration::minutes(25)),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -165,6 +171,8 @@ fn stale_standby_quota_refresh_candidates_prioritizes_due_resets_and_urgent_stal
             secondary: None,
             observed_at: Some(now - chrono::Duration::minutes(2)),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -187,6 +195,8 @@ fn stale_standby_quota_refresh_candidates_prioritizes_due_resets_and_urgent_stal
             secondary: None,
             observed_at: Some(now),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();

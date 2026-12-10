@@ -94,6 +94,8 @@ async fn preemptive_parking_retains_quota_until_all_crossed_windows_reset() -> a
         observed_at: Some(now),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let saved_limits = expected_limits.clone();
     let mut builder = test_codex()

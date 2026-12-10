@@ -308,6 +308,7 @@ async fn earlier_seat_reenters_after_fresh_quota_recovery_and_ignores_its_old_re
             ordinary_usage_allowed: observed.ordinary_usage_allowed,
             account_id: observed.account_id.as_deref(),
             user_id: observed.user_id.as_deref(),
+            allow_overage_credits: false,
         }
     )?);
     let events = tokio::time::timeout(Duration::from_secs(10), events(&fixture.codex)).await??;

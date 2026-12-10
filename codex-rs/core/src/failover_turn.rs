@@ -175,6 +175,7 @@ pub(crate) fn earliest_exhausted_reset_in_pool(
     pool: &codex_login::AccountPool,
 ) -> Option<DateTime<Utc>> {
     let now = Utc::now();
+    let use_overage_credits = pool.use_overage_credits();
     pool.snapshots()
         .into_iter()
         .filter(|snapshot| !snapshot.profile.disabled)
@@ -192,6 +193,21 @@ pub(crate) fn earliest_exhausted_reset_in_pool(
                         .filter(|reset| *reset > now),
                 )
                 .min(),
+            AccountAvailability::Available
+                if !use_overage_credits && snapshot.rate_limits.has_usable_credits() =>
+            {
+                snapshot
+                    .rate_limits
+                    .primary
+                    .iter()
+                    .chain(snapshot.rate_limits.secondary.iter())
+                    .filter(|window| {
+                        window.used_percent.is_finite() && window.used_percent >= 100.0
+                    })
+                    .filter_map(|window| window.resets_at)
+                    .filter(|reset| *reset > now)
+                    .min()
+            }
             AccountAvailability::Available
             | AccountAvailability::AuthenticationUnavailable { .. }
             | AccountAvailability::Disabled => None,
@@ -289,6 +305,57 @@ pub(crate) fn pool_reset_credit_rescue_message(
     format!("{prefix} {suffix}")
 }
 
+pub(crate) fn overage_credits_notice(execution_auth: &ExecutionAuth) -> Option<String> {
+    let pool = execution_auth.account_pool()?;
+    if !pool.use_overage_credits() {
+        return None;
+    }
+    let account_lease = pool.lease().ok()?;
+    let snapshot = pool
+        .snapshots()
+        .into_iter()
+        .find(|snapshot| snapshot.profile.id == account_lease.profile().id)?;
+    let now = Utc::now();
+    let window_full = [
+        (
+            snapshot.rate_limits.primary.as_ref(),
+            snapshot.rate_limits.primary_observed_at(),
+        ),
+        (
+            snapshot.rate_limits.secondary.as_ref(),
+            snapshot.rate_limits.secondary_observed_at(),
+        ),
+    ]
+    .into_iter()
+    .any(|(window, observed_at)| {
+        observed_at.is_some_and(|observed| {
+            observed <= now && now - observed < chrono::Duration::minutes(30)
+        }) && window.is_some_and(|window| {
+            window.used_percent.is_finite()
+                && window.used_percent >= 100.0
+                && window.resets_at.is_none_or(|reset| reset > now)
+        })
+    });
+    if !window_full || !snapshot.rate_limits.has_usable_credits() {
+        return None;
+    }
+    let label = account_lease.notice_label();
+    let detail = match snapshot.rate_limits.credits.as_ref() {
+        Some(credits) if credits.unlimited => " (unlimited credits)".to_string(),
+        Some(credits) => credits
+            .balance
+            .as_deref()
+            .map(str::trim)
+            .filter(|balance| !balance.is_empty())
+            .map(|balance| format!(" (balance: {balance})"))
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    Some(format!(
+        "Regular subscription quota windows across the pool are exhausted; continuing with paid overage credits on Codex account {label}{detail}."
+    ))
+}
+
 /// Projects the active pooled account's cached rate-limit windows into a clean session snapshot so
 /// UI surfaces do not remain stuck on the previous account's exhausted percentages after switching.
 pub(crate) fn active_account_rate_limit_snapshot(
@@ -314,7 +381,14 @@ pub(crate) fn active_pool_rate_limit_snapshot(
         };
     let primary = snapshot.rate_limits.primary.as_ref().map(convert_window);
     let secondary = snapshot.rate_limits.secondary.as_ref().map(convert_window);
-    if primary.is_none() && secondary.is_none() {
+    let credits = snapshot.rate_limits.credits.as_ref().map(|credits| {
+        codex_protocol::protocol::CreditsSnapshot {
+            has_credits: credits.has_credits,
+            unlimited: credits.unlimited,
+            balance: credits.balance.clone(),
+        }
+    });
+    if primary.is_none() && secondary.is_none() && credits.is_none() {
         return None;
     }
     let plan_type = account_lease
@@ -327,9 +401,9 @@ pub(crate) fn active_pool_rate_limit_snapshot(
         normal_model_slug: None,
         primary,
         secondary,
-        credits: None,
+        credits,
         individual_limit: None,
-        spend_control_reached: None,
+        spend_control_reached: snapshot.rate_limits.spend_control_reached,
         plan_type,
         rate_limit_reached_type: None,
     })

@@ -50,6 +50,10 @@
           ],
           "description": "Automatic account selection strategy when failover or `/account` automatic mode runs. Defaults to `fill_first`."
         },
+        "use_overage_credits": {
+          "description": "Continue using an account's paid overage credits (`credits.has_credits` or `credits.unlimited`) once regular subscription quota windows across the pool are exhausted. Defaults to true.",
+          "type": "boolean"
+        },
         "window_warmup": {
           "description": "Start idle primary (5h) rate-limit windows on standby accounts with a tiny generating request that never switches the active execution identity. This helps `fill_first` pools keep backup clocks ticking so a later failover waits less than a full 5h. Defaults to true when a multi-account pool is installed.",
           "type": "boolean"

@@ -253,8 +253,9 @@ async fn mobile_standby_updates_publish_deduplicated_summary_without_identity_re
             window_minutes: Some(300),
         }),
         secondary: None,
+        credits: None,
+        spend_control_reached: None,
         observed_at: Some(observed),
-
         window_observed_at: None,
     };
     store.record_rate_limits(&AccountProfileId::new("backup")?, limits.clone())?;

@@ -32,7 +32,9 @@ pub(super) fn quota_refresh_report(
                 .is_some_and(|limit| limit.remaining_percent <= 0)
             || snapshot.rate_limit_reached_type.is_some()
     });
-    if response.ordinary_usage_allowed == Some(false) || restricted {
+    let overage_credits_usable =
+        snapshot.is_some_and(codex_login::snapshot_has_usable_overage_credits);
+    if (response.ordinary_usage_allowed == Some(false) && !overage_credits_usable) || restricted {
         return QuotaRefreshReport {
             outcome: QuotaRefreshOutcome::Denied,
             message: if response.ordinary_usage_allowed == Some(false) {

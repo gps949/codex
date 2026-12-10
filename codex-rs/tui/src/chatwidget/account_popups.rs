@@ -383,6 +383,9 @@ fn account_description_parts(
         }
     }
 
+    if let Some(credits_span) = account_overage_credits_span(&account.rate_limits) {
+        parts.push(vec![credits_span]);
+    }
     if let Some(email) = account
         .email
         .as_deref()
@@ -457,6 +460,42 @@ fn account_rate_limit_description(
         spans.push(colorize(countdown));
     }
     spans
+}
+
+fn account_overage_credits_span(
+    limits: &codex_app_server_protocol::AccountPoolRateLimits,
+) -> Option<Span<'static>> {
+    if limits.spend_control_reached == Some(true) {
+        return Some("credits limit reached".red());
+    }
+    let credits = limits.credits.as_ref()?;
+    if credits.unlimited {
+        return Some("credits unlimited".cyan());
+    }
+    if !credits.has_credits {
+        return None;
+    }
+    let trimmed = credits.balance.as_deref().map(str::trim).unwrap_or("");
+    let units = if let Ok(int_value) = trimmed.parse::<i64>()
+        && int_value > 0
+    {
+        Some(int_value.to_string())
+    } else if let Ok(value) = trimmed.parse::<f64>()
+        && value.is_finite()
+        && value > 0.0
+    {
+        Some((value.round() as i64).to_string())
+    } else {
+        None
+    };
+    Some(
+        units
+            .map_or_else(
+                || "credits available".to_string(),
+                |units| format!("credits {units}"),
+            )
+            .cyan(),
+    )
 }
 
 fn rotation_strategy_items() -> [(AccountPoolRotationStrategy, String, String); 3] {

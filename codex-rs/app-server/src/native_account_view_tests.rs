@@ -126,6 +126,8 @@ fn current_subscription_is_retained_before_the_inventory_cap() {
                 observed_at: None,
                 primary_observed_at: None,
                 secondary_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
             },
             reset_credit_count: None,
             refresh: None,
@@ -179,6 +181,8 @@ fn fixture() -> FrozenAccountInventory {
                 primary_observed_at: Some(1_699_827_200),
                 secondary_observed_at: Some(1_700_000_000),
                 credits: Some(2),
+                paid_credits: None,
+                spend_control_reached: None,
                 refresh: None,
                 cooldown_until: None,
                 backend_resets_at: None,
@@ -301,6 +305,7 @@ fn phone_pages_keep_short_headings_and_bounded_unique_choices() {
         MenuPage::Settings(0),
         MenuPage::Settings(1),
         MenuPage::Settings(2),
+        MenuPage::Settings(3),
     ] {
         let question = inventory.question_at(page, NativeAccountLanguage::English, NOW);
         assert!(!question.text.contains('\n'));
@@ -692,6 +697,8 @@ fn incomplete_quota_refresh_keeps_window_ages_separate_from_the_last_check_and_c
                 observed_at: Some(NOW - 60),
                 primary_observed_at: Some(NOW - 1680),
                 secondary_observed_at: Some(NOW - 60),
+                credits: None,
+                spend_control_reached: None,
             },
             reset_credit_count: None,
             refresh: Some(RefreshStatus {
@@ -765,5 +772,57 @@ fn refresh_page_offers_refresh_all_and_home_shows_readiness_counts() {
             .any(|choice| choice.action == MenuAction::Execute(MenuOperation::RefreshAll)),
         "{:?}",
         refresh.choices
+    );
+}
+
+#[test]
+fn native_account_settings_and_usage_surface_paid_credits() {
+    let mut inventory = fixture();
+    let AccountDetail::Subscription { paid_credits, .. } = &mut inventory.accounts[0].detail else {
+        panic!("expected subscription fixture");
+    };
+    *paid_credits = Some(crate::account_management::ManagedCredits {
+        has_credits: true,
+        unlimited: false,
+        balance: Some("15.2".into()),
+    });
+
+    let page2 = inventory.question_at(MenuPage::Settings(2), NativeAccountLanguage::English, NOW);
+    let overage_choice = page2
+        .choices
+        .iter()
+        .find(|choice| choice.action == MenuAction::Prepare(MenuOperation::Setting(6)))
+        .expect("Paid overage credits choice on Settings(2)");
+    assert_eq!(overage_choice.label, "Paid overage credits");
+    assert!(
+        overage_choice
+            .description
+            .contains("Currently on; confirm to turn off"),
+        "{}",
+        overage_choice.description
+    );
+
+    let usage_en = inventory.question_at(MenuPage::Usage(0), NativeAccountLanguage::English, NOW);
+    let identity_en = usage_en
+        .choices
+        .iter()
+        .find(|choice| choice.label == "Identity")
+        .expect("Identity choice");
+    assert!(
+        identity_en.description.contains("Paid credits: 15 credits"),
+        "{}",
+        identity_en.description
+    );
+
+    let usage_zh = inventory.question_at(MenuPage::Usage(0), NativeAccountLanguage::Chinese, NOW);
+    let identity_zh = usage_zh
+        .choices
+        .iter()
+        .find(|choice| choice.label == "账号身份")
+        .expect("Chinese Identity choice");
+    assert!(
+        identity_zh.description.contains("付费余额: 15 额度"),
+        "{}",
+        identity_zh.description
     );
 }

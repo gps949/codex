@@ -173,6 +173,18 @@
     },
     "AccountPoolRateLimits": {
       "properties": {
+        "credits": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CreditsSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Paid overage credit balance observed on this account, if reported by the backend."
+        },
         "observedAt": {
           "format": "int64",
           "type": [
@@ -215,6 +227,14 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "spendControlReached": {
+          "default": null,
+          "description": "Backend-reported spend-control block state for paid overage usage.",
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -381,6 +401,27 @@
           "type": "string"
         }
       ]
+    },
+    "CreditsSnapshot": {
+      "properties": {
+        "balance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hasCredits": {
+          "type": "boolean"
+        },
+        "unlimited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasCredits",
+        "unlimited"
+      ],
+      "type": "object"
     },
     "PlanType": {
       "enum": [

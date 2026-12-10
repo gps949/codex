@@ -221,7 +221,15 @@ pub(super) fn convert_rate_limits(snapshot: &RateLimitSnapshot) -> AccountRateLi
         primary: snapshot.primary.as_ref().map(convert),
         secondary: snapshot.secondary.as_ref().map(convert),
         observed_at: Some(Utc::now()),
-
         window_observed_at: None,
+        credits: snapshot
+            .credits
+            .as_ref()
+            .map(|credits| codex_login::AccountCreditsSnapshot {
+                has_credits: credits.has_credits,
+                unlimited: credits.unlimited,
+                balance: credits.balance.clone(),
+            }),
+        spend_control_reached: snapshot.spend_control_reached,
     }
 }

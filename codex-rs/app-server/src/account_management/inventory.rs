@@ -106,6 +106,12 @@ impl AccountManager {
                     observed_at: limits.observed_at.map(|at| at.timestamp()),
                     primary_observed_at: limits.primary_observed_at().map(|at| at.timestamp()),
                     secondary_observed_at: limits.secondary_observed_at().map(|at| at.timestamp()),
+                    credits: limits.credits.as_ref().map(|credits| ManagedCredits {
+                        has_credits: credits.has_credits,
+                        unlimited: credits.unlimited,
+                        balance: credits.balance.clone(),
+                    }),
+                    spend_control_reached: limits.spend_control_reached,
                 },
                 reset_credit_count: refresh
                     .as_ref()

@@ -207,6 +207,8 @@ fn fixture() -> FrozenAccountInventory {
                 primary_observed_at: None,
                 secondary_observed_at: None,
                 credits: None,
+                paid_credits: None,
+                spend_control_reached: None,
                 refresh: None,
                 cooldown_until: None,
                 backend_resets_at: None,
@@ -289,6 +291,42 @@ fn reset_wait_toggle_uses_the_effective_default_and_preserves_other_settings() {
             }
         );
         assert_eq!(session.inventory.settings, settings);
+    }
+}
+
+#[test]
+fn overage_credits_toggle_uses_effective_default_and_returns_to_settings_page_2() {
+    for (settings, expected, snippet) in [
+        (
+            serde_json::json!({}),
+            false,
+            "Paid overage credits: On → Off",
+        ),
+        (
+            serde_json::json!({"use_overage_credits": false}),
+            true,
+            "Paid overage credits: Off → On",
+        ),
+    ] {
+        let mut inventory = fixture();
+        inventory.settings = settings;
+        let mut session = NativeMenuSession::new(inventory, NativeMenuEntry::Manage);
+        session
+            .prepare(MenuOperation::Setting(6), NativeAccountLanguage::English)
+            .unwrap();
+        let pending = session.pending.expect("pending setting confirmation");
+        assert_eq!(
+            pending.operation,
+            AccountManagerOperation::Settings {
+                values: serde_json::json!({"use_overage_credits": expected})
+            }
+        );
+        assert_eq!(pending.return_page, MenuPage::Settings(2));
+        assert!(
+            pending.description.contains(snippet),
+            "{}",
+            pending.description
+        );
     }
 }
 

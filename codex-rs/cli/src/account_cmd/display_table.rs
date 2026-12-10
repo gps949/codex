@@ -1,6 +1,7 @@
 use chrono::DateTime;
 use chrono::Utc;
 use codex_login::AccountRateLimitWindow;
+use codex_login::AccountRateLimits;
 use codex_login::account_display::account_display_name;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -24,8 +25,15 @@ pub(super) fn render_table(
     }
     if let Some(settings) = &inventory.settings {
         lines.push(format!(
-            "Rotation: {}; return to preferred: {}; early switch: {}",
-            settings.rotation_strategy, settings.return_to_preferred, settings.preemptive_switch
+            "Rotation: {}; return to preferred: {}; early switch: {}; overage credits: {}",
+            settings.rotation_strategy,
+            settings.return_to_preferred,
+            settings.preemptive_switch,
+            if settings.use_overage_credits {
+                "on"
+            } else {
+                "off"
+            },
         ));
     }
     if inventory.accounts.is_empty() {
@@ -81,6 +89,13 @@ pub(super) fn render_table(
                 .map(|row| row.rate_limits.secondary.as_ref()),
             "SECONDARY",
         ));
+        let show_credits = inventory
+            .accounts
+            .iter()
+            .any(|row| overage_credits_cell(&row.rate_limits).is_some());
+        if show_credits {
+            headers.push("CREDITS".into());
+        }
         headers.push("UPDATED".into());
         let rows = inventory
             .accounts
@@ -117,8 +132,12 @@ pub(super) fn render_table(
                         row.rate_limits.secondary_observed_at(),
                         now,
                     ),
-                    updated(row, now),
                 ]);
+                if show_credits {
+                    cells
+                        .push(overage_credits_cell(&row.rate_limits).unwrap_or_else(|| "-".into()));
+                }
+                cells.push(updated(row, now));
                 cells
             })
             .collect::<Vec<_>>();
@@ -195,6 +214,9 @@ pub(super) fn render_table(
                         now
                     )
                 ));
+                if let Some(credits) = overage_credits_cell(&row.rate_limits) {
+                    lines.push(format!("  Paid credits: {credits}"));
+                }
                 lines.push(format!("  Updated: {} (oldest sample)", updated(row, now)));
                 if options.details {
                     lines.extend(details(row, now));
@@ -282,11 +304,73 @@ fn details(row: &AccountRow, now: DateTime<Utc>) -> Vec<String> {
             lines.push("    Current usage: unknown; observation is future-dated.".into());
         }
     }
+    if let Some(credits) = overage_credits_detail(&row.rate_limits) {
+        lines.push(format!("  Paid credits: {credits}"));
+    }
     lines.push(format!(
         "  Warmup: {}",
         row.warmup.as_deref().unwrap_or("unknown")
     ));
     lines
+}
+
+fn format_credit_balance_units(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(int_value) = trimmed.parse::<i64>()
+        && int_value > 0
+    {
+        return Some(int_value.to_string());
+    }
+    if let Ok(value) = trimmed.parse::<f64>()
+        && value.is_finite()
+        && value > 0.0
+    {
+        return Some((value.round() as i64).to_string());
+    }
+    None
+}
+
+fn overage_credits_cell(limits: &AccountRateLimits) -> Option<String> {
+    if limits.spend_control_reached == Some(true) {
+        return Some("limit reached".into());
+    }
+    let credits = limits.credits.as_ref()?;
+    if credits.unlimited {
+        return Some("unlimited".into());
+    }
+    if !credits.has_credits {
+        return None;
+    }
+    Some(
+        credits
+            .balance
+            .as_deref()
+            .and_then(format_credit_balance_units)
+            .map_or_else(|| "available".into(), |units| format!("{units} cr")),
+    )
+}
+
+fn overage_credits_detail(limits: &AccountRateLimits) -> Option<String> {
+    if limits.spend_control_reached == Some(true) {
+        return Some("limit reached".into());
+    }
+    let credits = limits.credits.as_ref()?;
+    if credits.unlimited {
+        return Some("unlimited".into());
+    }
+    if !credits.has_credits {
+        return Some("none".into());
+    }
+    Some(
+        credits
+            .balance
+            .as_deref()
+            .and_then(format_credit_balance_units)
+            .map_or_else(|| "available".into(), |units| format!("{units} credits")),
+    )
 }
 
 fn column_widths(headers: &[String], rows: &[Vec<String>]) -> Vec<usize> {

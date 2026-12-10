@@ -255,7 +255,23 @@ async fn probe_pass(
                         if cancellation.is_cancelled() {
                             return None;
                         }
-                        if observed.ordinary_usage_allowed == Some(true) {
+                        let allow_overage_credits =
+                            config.account_pool.effective_use_overage_credits();
+                        let codex_snapshot = {
+                            let mut codex = observed
+                                .rate_limits
+                                .iter()
+                                .filter(|snapshot| snapshot.limit_id.as_deref() == Some("codex"));
+                            match (codex.next(), codex.next()) {
+                                (Some(snapshot), None) => Some(snapshot),
+                                _ => None,
+                            }
+                        };
+                        let credits_can_recover = allow_overage_credits
+                            && observed.ordinary_usage_allowed.is_some()
+                            && codex_snapshot
+                                .is_some_and(codex_login::snapshot_has_usable_overage_credits);
+                        if observed.ordinary_usage_allowed == Some(true) || credits_can_recover {
                             let recovered = store
                                 .reconcile_quota_probe(
                                     &pool,
@@ -265,6 +281,7 @@ async fn probe_pass(
                                         ordinary_usage_allowed: observed.ordinary_usage_allowed,
                                         account_id: observed.account_id.as_deref(),
                                         user_id: observed.user_id.as_deref(),
+                                        allow_overage_credits,
                                     },
                                 )
                                 .ok()
@@ -289,14 +306,10 @@ async fn probe_pass(
                         // A denied ordinary Codex permission is evidence only for this exact seat.
                         // Query success alone, missing owners or model-specific buckets prove nothing.
                         let denied = observed.ordinary_usage_allowed == Some(false)
+                            && !credits_can_recover
                             && observed.account_id.as_ref() == auth.get_account_id().as_ref()
                             && observed.user_id.as_ref() == auth.get_chatgpt_user_id().as_ref()
-                            && observed
-                                .rate_limits
-                                .iter()
-                                .filter(|snapshot| snapshot.limit_id.as_deref() == Some("codex"))
-                                .count()
-                                == 1
+                            && codex_snapshot.is_some()
                             && *manager.auth_change_state_receiver().borrow() == key.auth_revision;
                         let denied = if denied {
                             loop {

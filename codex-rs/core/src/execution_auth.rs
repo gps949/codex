@@ -15,6 +15,7 @@ use crate::reset_credit_singleflight::ResetCreditRescueSingleflight;
 use chrono::DateTime;
 use chrono::Utc;
 use codex_login::AccountAvailabilityMutation;
+use codex_login::AccountCreditsSnapshot;
 use codex_login::AccountLease;
 use codex_login::AccountPool;
 use codex_login::AccountPoolError;
@@ -301,6 +302,7 @@ impl ExecutionAuth {
             let pool = runtime.pool();
             pool.set_return_to_preferred(config.account_pool.effective_return_to_preferred());
             pool.set_rotation_strategy(config.account_pool.effective_rotation_strategy());
+            pool.set_use_overage_credits(config.account_pool.effective_use_overage_credits());
             self.sync_window_warmup_task(Arc::clone(&pool), config);
             return Ok(());
         }
@@ -332,6 +334,7 @@ impl ExecutionAuth {
                 let pool = runtime.pool();
                 pool.set_return_to_preferred(config.account_pool.effective_return_to_preferred());
                 pool.set_rotation_strategy(config.account_pool.effective_rotation_strategy());
+                pool.set_use_overage_credits(config.account_pool.effective_use_overage_credits());
                 if newly_installed.load(Ordering::Acquire) {
                     self.notify_change();
                     self.spawn_pool_change_bridge(Arc::clone(&pool));
@@ -811,8 +814,16 @@ fn convert_rate_limits(snapshot: &RateLimitSnapshot) -> AccountRateLimits {
         primary: snapshot.primary.as_ref().map(convert_rate_limit_window),
         secondary: snapshot.secondary.as_ref().map(convert_rate_limit_window),
         observed_at: Some(Utc::now()),
-
         window_observed_at: None,
+        credits: snapshot
+            .credits
+            .as_ref()
+            .map(|credits| AccountCreditsSnapshot {
+                has_credits: credits.has_credits,
+                unlimited: credits.unlimited,
+                balance: credits.balance.clone(),
+            }),
+        spend_control_reached: snapshot.spend_control_reached,
     }
 }
 

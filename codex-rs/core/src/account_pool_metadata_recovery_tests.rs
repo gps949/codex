@@ -463,3 +463,78 @@ async fn busy_shared_import_preserves_pass_deadline_and_wait_cancellation() -> a
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn final_recovery_recovers_exhausted_seat_with_paid_overage_credits_when_enabled()
+-> anyhow::Result<()> {
+    for use_overage_credits in [false, true] {
+        let server = MockServer::start().await;
+        let mut fixture = exhausted_fixture(&server, /*count*/ 2).await?;
+        fixture.config.account_pool.use_overage_credits = Some(use_overage_credits);
+        fixture
+            .execution
+            .account_pool()
+            .expect("pool")
+            .set_use_overage_credits(use_overage_credits);
+        let credits_owner = last_candidate_owner(&fixture);
+        Mock::given(method("GET"))
+            .and(path("/backend-api/wham/usage"))
+            .respond_with(move |request: &wiremock::Request| {
+                let owner = request
+                    .headers
+                    .get("authorization")
+                    .expect("bound auth")
+                    .to_str()
+                    .expect("synthetic bearer")
+                    .strip_prefix("Bearer ")
+                    .expect("bearer");
+                let has_credits = owner == credits_owner;
+                let short_reset = (Utc::now() + chrono::Duration::hours(2)).timestamp();
+                let long_reset = (Utc::now() + chrono::Duration::days(2)).timestamp();
+                ResponseTemplate::new(/*status*/ 200).set_body_json(json!({
+                    "plan_type": "pro",
+                    "account_id": owner,
+                    "user_id": owner,
+                    "rate_limit": {
+                        "allowed": false,
+                        "limit_reached": true,
+                        "primary_window": {
+                            "used_percent": 100,
+                            "limit_window_seconds": 18000,
+                            "reset_after_seconds": 7200,
+                            "reset_at": short_reset
+                        },
+                        "secondary_window": {
+                            "used_percent": 100,
+                            "limit_window_seconds": 604800,
+                            "reset_after_seconds": 172800,
+                            "reset_at": long_reset
+                        }
+                    },
+                    "credits": {
+                        "has_credits": has_credits,
+                        "unlimited": false,
+                        "balance": if has_credits { "12.00" } else { "0.00" }
+                    },
+                    "spend_control": { "reached": false }
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let outcome = probe_for_final_recovery(
+            &fixture.execution,
+            &fixture.config,
+            &CancellationToken::new(),
+        )
+        .await;
+        if use_overage_credits {
+            assert_eq!(outcome, FinalRecoveryOutcome::Recovered);
+            assert!(fixture.execution.active_lease().is_some());
+        } else {
+            assert_eq!(outcome, FinalRecoveryOutcome::ConfirmedExhausted);
+            assert!(fixture.execution.active_lease().is_none());
+        }
+    }
+    Ok(())
+}

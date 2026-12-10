@@ -869,6 +869,12 @@ enum AccountConfigSubcommand {
         #[arg(value_parser = clap::value_parser!(i64).range(0..=1440))]
         minutes: i64,
     },
+
+    /// Continue using an account's paid overage credits once pool windows are exhausted (default: true).
+    SetUseOverageCredits {
+        #[arg(action = clap::ArgAction::Set, required = true)]
+        enabled: bool,
+    },
 }
 
 #[derive(Debug, Parser)]
@@ -2277,6 +2283,14 @@ async fn dispatch_cli(
                             account_cli.config_overrides,
                             "auto_reset_credit_min_wait_minutes",
                             toml::Value::Integer(minutes),
+                        )
+                        .await;
+                    }
+                    AccountConfigSubcommand::SetUseOverageCredits { enabled } => {
+                        account_config::run_account_config_set(
+                            account_cli.config_overrides,
+                            "use_overage_credits",
+                            toml::Value::Boolean(enabled),
                         )
                         .await;
                     }

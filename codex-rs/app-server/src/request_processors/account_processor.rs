@@ -2155,6 +2155,14 @@ fn account_pool_rate_limits(
         observed_at: limits.observed_at.map(|value| value.timestamp()),
         primary_observed_at,
         secondary_observed_at,
+        credits: limits
+            .credits
+            .map(|credits| codex_app_server_protocol::CreditsSnapshot {
+                has_credits: credits.has_credits,
+                unlimited: credits.unlimited,
+                balance: credits.balance,
+            }),
+        spend_control_reached: limits.spend_control_reached,
     }
 }
 

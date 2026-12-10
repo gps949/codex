@@ -60,6 +60,8 @@ fn earliest_exhausted_reset_prefers_shorter_future_window_reset_over_reprobe() {
             secondary: None,
             observed_at: Some(now),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -101,6 +103,8 @@ fn active_account_rate_limit_snapshot_and_messages_use_human_labels() {
             secondary: None,
             observed_at: Some(now),
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )
     .unwrap();
@@ -123,4 +127,57 @@ fn active_account_rate_limit_snapshot_and_messages_use_human_labels() {
         ),
         "{rescue}"
     );
+}
+
+#[test]
+fn active_pool_rate_limit_snapshot_and_notice_preserve_overage_credits() {
+    let pool = codex_login::AccountPool::new();
+    let id = codex_login::AccountProfileId::new("acct-credits").unwrap();
+    pool.register(
+        codex_login::AccountProfile::new(
+            id.clone(),
+            "acct-credits".into(),
+            /*priority*/ 0,
+            Some("Credits Seat".into()),
+        ),
+        AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
+    )
+    .unwrap();
+    let now = Utc::now();
+    let reset = now + chrono::Duration::hours(3);
+    pool.update_rate_limits(
+        &id,
+        codex_login::AccountRateLimits {
+            primary: Some(codex_login::AccountRateLimitWindow {
+                used_percent: 100.0,
+                resets_at: Some(reset),
+                window_minutes: Some(300),
+            }),
+            secondary: None,
+            observed_at: Some(now),
+            window_observed_at: None,
+            credits: Some(codex_login::AccountCreditsSnapshot {
+                has_credits: true,
+                unlimited: false,
+                balance: Some("18.50".into()),
+            }),
+            spend_control_reached: Some(false),
+        },
+    )
+    .unwrap();
+    let _ = pool.activate(&id).unwrap();
+
+    let snapshot = active_pool_rate_limit_snapshot(&pool).expect("active snapshot");
+    assert_eq!(
+        snapshot.credits,
+        Some(codex_protocol::protocol::CreditsSnapshot {
+            has_credits: true,
+            unlimited: false,
+            balance: Some("18.50".into()),
+        })
+    );
+    assert_eq!(snapshot.spend_control_reached, Some(false));
+
+    pool.set_use_overage_credits(false);
+    assert_eq!(earliest_exhausted_reset_in_pool(&pool), Some(reset));
 }

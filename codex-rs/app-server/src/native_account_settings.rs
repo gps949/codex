@@ -133,12 +133,23 @@ pub(super) fn setting_change(
                 toggle(settings.effective_return_to_preferred())
             ),
         ),
+        6 => (
+            "use_overage_credits",
+            serde_json::json!(!settings.effective_use_overage_credits()),
+            format!(
+                "{}: {}",
+                language.text("Paid overage credits", "付费余额兜底"),
+                toggle(settings.effective_use_overage_credits())
+            ),
+        ),
         _ => anyhow::bail!("Unknown pool setting"),
     };
     let description = format!(
         "{description}\n{}",
         if index == 4 {
             language.text("Automatic redemption can consume reset credits only after the subscription pool is exhausted.", "自动兑换仅在订阅池耗尽后发生，并会消耗重置券。")
+        } else if index == 6 {
+            language.text("Paid account credits are used only after all free subscription windows are exhausted, and return automatically when free quota recovers.", "仅在所有免费订阅窗口额度耗尽后才使用账号付费余额，免费额度恢复后自动切回。")
         } else {
             language.text("Applies after configuration refresh.", "配置刷新后生效。")
         }

@@ -1,5 +1,6 @@
 ---
 source: tui/src/chatwidget/tests/popups_and_settings.rs
+assertion_line: 3719
 expression: "render_bottom_popup(&chat, 80)"
 ---
   How your pool works
@@ -17,6 +18,9 @@ expression: "render_bottom_popup(&chat, 80)"
                    requests use quota; 0% means start unconfirmed. See /warmup
                    for details.
   Reset credits    Manual only. Check /status for available reset credits.
+  Paid credits     On. Use paid account credits (Extra Usage) only after all
+                   free subscription windows are exhausted, and return when free
+                   quota recovers.
   Change settings  Use `codex account config --help` to control warmup, waiting,
                    and automatic credit use.
   Manage accounts  Use `codex account --help` to add, relogin, label, enable, or

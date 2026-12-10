@@ -38,11 +38,19 @@ pub(super) fn items(config: &AccountPoolConfigToml) -> Vec<SelectionItem> {
             config.effective_reset_credit_min_wait_minutes()
         ),
     };
+    let overage_policy = if config.effective_use_overage_credits() {
+        "On. Use paid account credits (Extra Usage) only after all free subscription windows are exhausted, and return when free quota recovers."
+            .to_string()
+    } else {
+        "Off. Paid account credits will not be used automatically after subscription windows exhaust."
+            .to_string()
+    };
     [
         ("Reserve quota", switch_policy),
         ("Wait and resume", wait_policy),
         ("Standby warmup", warmup_policy),
         ("Reset credits", credits_policy),
+        ("Paid credits", overage_policy),
         (
             "Change settings",
             "Use `codex account config --help` to control warmup, waiting, and automatic credit use."

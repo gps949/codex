@@ -89,6 +89,8 @@ impl Fixture {
                 secondary: Some(window),
                 observed_at: Some(Utc::now()),
                 window_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
             },
         )
         .unwrap();
@@ -142,6 +144,7 @@ impl Fixture {
                     ordinary_usage_allowed: Some(true),
                     account_id: Some("fixture-account"),
                     user_id: Some("fixture-owner"),
+                    allow_overage_credits: false,
                 },
             )
             .unwrap()
@@ -345,6 +348,7 @@ fn failed_recovery_persistence_does_not_publish_live_availability() {
                     ordinary_usage_allowed: Some(true),
                     account_id: Some("fixture-account"),
                     user_id: Some("fixture-owner"),
+                    allow_overage_credits: false,
                 }
             )
             .is_err()
@@ -409,6 +413,7 @@ fn partial_disallowed_malformed_or_other_owner_metadata_never_recovers() {
                         } else {
                             "fixture-owner"
                         }),
+                        allow_overage_credits: false,
                     }
                 )
                 .unwrap(),
@@ -573,6 +578,7 @@ async fn credentials_written_before_capture_must_match_the_resolved_request() {
                         ordinary_usage_allowed: Some(true),
                         account_id: Some("fixture-account"),
                         user_id: Some(user),
+                        allow_overage_credits: false,
                     }
                 )
                 .unwrap()
@@ -791,4 +797,80 @@ fn explicit_maintenance_validates_ready_seat_without_inventing_recovery() {
             .validate_profile_auth(&fixture.pool, &fixture.id, &fixture.auth)
             .unwrap()
     );
+}
+
+#[test]
+fn overage_credits_recover_exhausted_seat_only_when_allowed_and_unblocked() {
+    for (has_credits, unlimited) in [(true, false), (false, true)] {
+        let fixture = Fixture::new();
+        let mut full_with_credits = fixture.snapshot(fixture.reset);
+        full_with_credits.primary.as_mut().unwrap().used_percent = 100.0;
+        full_with_credits.secondary.as_mut().unwrap().used_percent = 100.0;
+        full_with_credits.credits = Some(codex_protocol::protocol::CreditsSnapshot {
+            has_credits,
+            unlimited,
+            balance: has_credits.then(|| "24.00".into()),
+        });
+
+        // Disabled toggle refuses recovery when ordinary windows are full and denied.
+        assert!(
+            !fixture
+                .store
+                .reconcile_quota_probe(
+                    &fixture.pool,
+                    fixture.probe(),
+                    AccountQuotaEvidence {
+                        rate_limits: std::slice::from_ref(&full_with_credits),
+                        ordinary_usage_allowed: Some(false),
+                        account_id: Some("fixture-account"),
+                        user_id: Some("fixture-owner"),
+                        allow_overage_credits: false,
+                    },
+                )
+                .unwrap()
+        );
+
+        // Spend-control blocker refuses recovery even when `allow_overage_credits` is true.
+        let mut spend_blocked = full_with_credits.clone();
+        spend_blocked.spend_control_reached = Some(true);
+        assert!(
+            !fixture
+                .store
+                .reconcile_quota_probe(
+                    &fixture.pool,
+                    fixture.probe(),
+                    AccountQuotaEvidence {
+                        rate_limits: &[spend_blocked],
+                        ordinary_usage_allowed: Some(false),
+                        account_id: Some("fixture-account"),
+                        user_id: Some("fixture-owner"),
+                        allow_overage_credits: true,
+                    },
+                )
+                .unwrap()
+        );
+
+        // Enabled toggle with unblocked credits recovers the seat and preserves credits metadata.
+        assert!(
+            fixture
+                .store
+                .reconcile_quota_probe(
+                    &fixture.pool,
+                    fixture.probe(),
+                    AccountQuotaEvidence {
+                        rate_limits: &[full_with_credits],
+                        ordinary_usage_allowed: Some(false),
+                        account_id: Some("fixture-account"),
+                        user_id: Some("fixture-owner"),
+                        allow_overage_credits: true,
+                    },
+                )
+                .unwrap()
+        );
+        let recovered = fixture.pool.snapshots().remove(0);
+        assert_eq!(recovered.availability, AccountAvailability::Available);
+        assert!(recovered.rate_limits.has_usable_credits());
+        assert_eq!(recovered.rate_limits.primary.unwrap().used_percent, 100.0);
+        assert!(fixture.pool.lease().is_ok());
+    }
 }

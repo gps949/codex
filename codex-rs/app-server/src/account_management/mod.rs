@@ -138,12 +138,24 @@ pub struct ManagedRateLimitWindow {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ManagedCredits {
+    pub has_credits: bool,
+    pub unlimited: bool,
+    pub balance: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ManagedRateLimits {
     pub primary: Option<ManagedRateLimitWindow>,
     pub secondary: Option<ManagedRateLimitWindow>,
     pub observed_at: Option<i64>,
     pub primary_observed_at: Option<i64>,
     pub secondary_observed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<ManagedCredits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_control_reached: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]

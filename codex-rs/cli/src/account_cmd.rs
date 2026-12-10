@@ -605,6 +605,10 @@ pub(crate) async fn run_account_config_show(cli_config_overrides: CliConfigOverr
         "auto_reset_credit_min_wait_minutes={}",
         pool.effective_reset_credit_min_wait_minutes()
     );
+    println!(
+        "use_overage_credits={}",
+        pool.effective_use_overage_credits()
+    );
     println!("window_warmup={}", pool.effective_window_warmup());
     println!(
         "window_warmup_interval_minutes={}",

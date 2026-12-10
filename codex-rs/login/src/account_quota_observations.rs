@@ -22,6 +22,21 @@ pub struct AccountWindowObservationTimes {
     pub secondary: Option<DateTime<Utc>>,
 }
 
+/// Observed paid overage credits (Extra Usage) for one account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountCreditsSnapshot {
+    pub has_credits: bool,
+    pub unlimited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,
+}
+
+impl AccountCreditsSnapshot {
+    pub fn has_usable_credits(&self) -> bool {
+        self.unlimited || self.has_credits
+    }
+}
+
 /// Cached quota is advisory; real request failures remain authoritative for availability.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AccountRateLimits {
@@ -33,11 +48,39 @@ pub struct AccountRateLimits {
     /// explicitly unknown window time instead of borrowing a newer snapshot's timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_observed_at: Option<AccountWindowObservationTimes>,
+    /// Paid overage credits reported alongside the account's Codex rate limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<AccountCreditsSnapshot>,
+    /// Whether workspace or account spend controls currently block paid overage usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_control_reached: Option<bool>,
 }
 
 impl AccountRateLimits {
+    pub fn has_usable_credits(&self) -> bool {
+        self.spend_control_reached != Some(true)
+            && self
+                .credits
+                .as_ref()
+                .is_some_and(AccountCreditsSnapshot::has_usable_credits)
+    }
+
+    pub(crate) fn clear_usable_credits(&mut self) {
+        if let Some(credits) = self.credits.as_mut() {
+            credits.has_credits = false;
+            credits.unlimited = false;
+        }
+    }
+
     pub(crate) fn discard_windows_before(&mut self, reset_at: DateTime<Utc>) {
         let now = Utc::now();
+        if self
+            .observed_at
+            .is_none_or(|observed| observed <= reset_at || observed > now)
+        {
+            self.credits = None;
+            self.spend_control_reached = None;
+        }
         let primary = self.primary_observed_at();
         let secondary = self.secondary_observed_at();
         if primary.is_none_or(|observed| observed <= reset_at || observed > now) {

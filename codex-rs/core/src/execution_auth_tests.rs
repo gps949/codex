@@ -431,6 +431,8 @@ async fn preemptive_rotation_uses_the_depleted_windows_own_observation() -> anyh
                     primary: primary_observed_at,
                     secondary: Some(now),
                 }),
+                credits: None,
+                spend_control_reached: None,
             },
         )?;
         let before = pool.snapshots();

@@ -103,6 +103,7 @@ pub(crate) async fn run_account_config_set(
                 _ => unreachable!("validated reset-credit mode"),
             })
         }
+        "use_overage_credits" => pool.use_overage_credits = value.as_bool(),
         _ => unreachable!("supported account-pool setting"),
     });
     match result {

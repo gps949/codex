@@ -33,6 +33,8 @@ async fn account_pool_picker_aligns_mixed_quota_columns() {
 
             primary_observed_at: None,
             secondary_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
         window_warmup: None,
 
@@ -63,6 +65,8 @@ async fn account_pool_picker_aligns_mixed_quota_columns() {
 
                     primary_observed_at: None,
                     secondary_observed_at: None,
+                    credits: None,
+                    spend_control_reached: None,
                 },
                 ..active.clone()
             },
@@ -96,6 +100,8 @@ async fn account_pool_picker_aligns_mixed_quota_columns() {
 
                     primary_observed_at: None,
                     secondary_observed_at: None,
+                    credits: None,
+                    spend_control_reached: None,
                 },
                 ..active
             },
@@ -459,6 +465,8 @@ fn idle_warmup_description_distinguishes_unconfirmed_completion_from_failure() {
 
             primary_observed_at: None,
             secondary_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
         window_warmup: Some(AccountPoolWindowWarmup {
             outcome: AccountPoolWindowWarmupOutcome::Succeeded,
@@ -535,6 +543,8 @@ fn started_five_hour_window_hides_warmup_failure() {
 
             primary_observed_at: None,
             secondary_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
         window_warmup: Some(AccountPoolWindowWarmup {
             outcome: AccountPoolWindowWarmupOutcome::Failed,
@@ -576,6 +586,8 @@ fn active_account_hides_leftover_warmup_failure() {
 
             primary_observed_at: None,
             secondary_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
         window_warmup: Some(AccountPoolWindowWarmup {
             outcome: AccountPoolWindowWarmupOutcome::Failed,
@@ -707,4 +719,98 @@ async fn statusline_account_pool_item_and_inline_account_commands_work() {
             other => panic!("expected RefreshAccountPool for {subcommand}, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn account_description_and_help_tab_surface_paid_credits() {
+    let now = DateTime::from_timestamp(/*secs*/ 1_800_000_000, /*nsecs*/ 0).unwrap();
+    let base = AccountPoolAccount {
+        profile_id: "paid".to_string(),
+        label: Some("Paid Seat".to_string()),
+        priority: 10,
+        is_active: true,
+        availability: AccountPoolAvailability::Available,
+        plan_type: Some(codex_protocol::account::PlanType::Pro),
+        email: None,
+        rate_limits: AccountPoolRateLimits {
+            primary: Some(AccountPoolRateLimitWindow {
+                used_percent: 100.0,
+                resets_at: Some(now.timestamp() + 3600),
+            }),
+            secondary: None,
+            observed_at: Some(now.timestamp()),
+            primary_observed_at: Some(now.timestamp()),
+            secondary_observed_at: None,
+            credits: Some(codex_app_server_protocol::CreditsSnapshot {
+                has_credits: true,
+                unlimited: false,
+                balance: Some("15.2".to_string()),
+            }),
+            spend_control_reached: Some(false),
+        },
+        window_warmup: None,
+        backend_resets_at: None,
+    };
+    let finite: String = account_description(&base, now)
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(finite.contains("credits 15"), "{finite}");
+
+    let mut unlimited = base.clone();
+    unlimited.rate_limits.credits = Some(codex_app_server_protocol::CreditsSnapshot {
+        has_credits: false,
+        unlimited: true,
+        balance: None,
+    });
+    let unlimited_text: String = account_description(&unlimited, now)
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(
+        unlimited_text.contains("credits unlimited"),
+        "{unlimited_text}"
+    );
+
+    let mut capped = base;
+    capped.rate_limits.spend_control_reached = Some(true);
+    let capped_text: String = account_description(&capped, now)
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(
+        capped_text.contains("credits limit reached"),
+        "{capped_text}"
+    );
+
+    let default_help = help::items(&codex_config::AccountPoolConfigToml::default());
+    let paid_on = default_help
+        .iter()
+        .find(|item| item.name == "Paid credits")
+        .expect("Paid credits help item");
+    assert!(
+        paid_on
+            .description
+            .as_deref()
+            .is_some_and(|desc| desc.starts_with("On.")),
+        "{:?}",
+        paid_on.description
+    );
+
+    let disabled_help = help::items(&codex_config::AccountPoolConfigToml {
+        use_overage_credits: Some(false),
+        ..Default::default()
+    });
+    let paid_off = disabled_help
+        .iter()
+        .find(|item| item.name == "Paid credits")
+        .expect("Paid credits help item");
+    assert!(
+        paid_off
+            .description
+            .as_deref()
+            .is_some_and(|desc| desc.starts_with("Off.")),
+        "{:?}",
+        paid_off.description
+    );
 }

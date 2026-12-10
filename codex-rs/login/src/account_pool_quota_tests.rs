@@ -58,6 +58,8 @@ fn automatic_selection_prefers_headroom_and_retains_a_depleted_last_probe() {
                     observed_at: Some(now),
 
                     window_observed_at: None,
+                    credits: None,
+                    spend_control_reached: None,
                 },
             )
             .expect("record fresh exhausted quota");
@@ -270,6 +272,8 @@ fn late_same_window_quota_cannot_replace_usage_or_omit_weekly_quota() {
         observed_at: Some(now),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let incoming = AccountRateLimits {
         primary: Some(AccountRateLimitWindow {
@@ -284,6 +288,8 @@ fn late_same_window_quota_cannot_replace_usage_or_omit_weekly_quota() {
         observed_at: Some(now + Duration::seconds(1)),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     assert_eq!(
         merge_rate_limits_monotonic(&existing, incoming),
@@ -381,6 +387,8 @@ fn reset_epoch_rejects_old_windows_inside_newer_partial_snapshots() {
             primary: Some(now - Duration::minutes(1)),
             secondary: Some(now),
         }),
+        credits: None,
+        spend_control_reached: None,
     };
     pool.update_rate_limits(&first, mixed.clone()).unwrap();
     let actual = pool
@@ -431,6 +439,8 @@ fn quota_failure_preserves_known_windows_when_error_metadata_is_partial() {
             observed_at: Some(now - Duration::hours(2)),
 
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         };
         pool.update_rate_limits(&first, existing.clone())
             .expect("cache both windows");
@@ -460,6 +470,8 @@ fn quota_failure_preserves_known_windows_when_error_metadata_is_partial() {
                 primary: Some(now),
                 secondary: existing.observed_at,
             }),
+            credits: None,
+            spend_control_reached: None,
         };
         pool.mark_exhausted_with_rate_limits(&lease, Some(now + Duration::hours(1)), incoming)
             .expect("process quota rejection");
@@ -495,6 +507,8 @@ fn quota_failure_preserves_known_windows_when_error_metadata_is_partial() {
                     observed_at: Some(now - Duration::minutes(1)),
 
                     window_observed_at: None,
+                    credits: None,
+                    spend_control_reached: None,
                 },
             )
             .expect("process a delayed pre-rejection observation");
@@ -596,6 +610,8 @@ fn fresh_timed_observation_replaces_stale_untimed_usage_and_window_shape() {
         observed_at: Some(now - Duration::minutes(31)),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let idle = AccountRateLimits {
         primary: Some(AccountRateLimitWindow {
@@ -607,6 +623,8 @@ fn fresh_timed_observation_replaces_stale_untimed_usage_and_window_shape() {
         observed_at: Some(now),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     assert_eq!(merge_rate_limits_monotonic(&existing, idle.clone()), idle);
     let changed = AccountRateLimits {
@@ -638,6 +656,8 @@ fn positive_primary_usage_can_confirm_a_tentative_idle_reset_without_losing_week
         observed_at: Some(now - Duration::seconds(2)),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let confirmed = AccountRateLimits {
         primary: Some(AccountRateLimitWindow {
@@ -649,9 +669,72 @@ fn positive_primary_usage_can_confirm_a_tentative_idle_reset_without_losing_week
         observed_at: Some(now),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     assert_eq!(
         merge_rate_limits_monotonic(&idle, confirmed.clone()),
         confirmed
     );
+}
+
+#[test]
+fn merge_rate_limits_monotonic_preserves_and_updates_overage_credits() {
+    let now = Utc::now();
+    let initial = AccountRateLimits {
+        primary: Some(AccountRateLimitWindow {
+            used_percent: 100.0,
+            resets_at: Some(now + Duration::hours(4)),
+            window_minutes: Some(300),
+        }),
+        secondary: None,
+        observed_at: Some(now - Duration::seconds(20)),
+        window_observed_at: None,
+        credits: Some(crate::AccountCreditsSnapshot {
+            has_credits: true,
+            unlimited: false,
+            balance: Some("20.00".into()),
+        }),
+        spend_control_reached: Some(false),
+    };
+    let sparse_newer = AccountRateLimits {
+        primary: Some(AccountRateLimitWindow {
+            used_percent: 100.0,
+            resets_at: Some(now + Duration::hours(4)),
+            window_minutes: Some(300),
+        }),
+        secondary: None,
+        observed_at: Some(now - Duration::seconds(10)),
+        window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
+    };
+    let kept = merge_rate_limits_monotonic(&initial, sparse_newer);
+    assert_eq!(kept.credits, initial.credits);
+    assert_eq!(kept.spend_control_reached, Some(false));
+
+    let depleted = AccountRateLimits {
+        primary: None,
+        secondary: None,
+        observed_at: Some(now),
+        window_observed_at: None,
+        credits: Some(crate::AccountCreditsSnapshot {
+            has_credits: false,
+            unlimited: false,
+            balance: Some("0.00".into()),
+        }),
+        spend_control_reached: Some(true),
+    };
+    let updated = merge_rate_limits_monotonic(&kept, depleted);
+    assert!(!updated.has_usable_credits());
+    assert_eq!(updated.spend_control_reached, Some(true));
+    assert_eq!(
+        updated.credits.as_ref().and_then(|c| c.balance.as_deref()),
+        Some("0.00")
+    );
+    assert_eq!(
+        updated.primary_observed_at(),
+        Some(now - Duration::seconds(10))
+    );
+    assert_eq!(updated.observed_at, Some(now));
 }

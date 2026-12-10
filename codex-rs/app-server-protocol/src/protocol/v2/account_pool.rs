@@ -134,6 +134,12 @@ pub struct AccountPoolRateLimits {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub secondary_observed_at: Option<i64>,
+    /// Paid overage credit balance observed on this account, if reported by the backend.
+    #[serde(default)]
+    pub credits: Option<super::CreditsSnapshot>,
+    /// Backend-reported spend-control block state for paid overage usage.
+    #[serde(default)]
+    pub spend_control_reached: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

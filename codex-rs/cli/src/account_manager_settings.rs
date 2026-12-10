@@ -6,7 +6,7 @@ use codex_app_server::account_management::AccountManagerOperation as Operation;
 use serde_json::Value;
 
 pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<Option<Operation>> {
-    println!("\n{}", locale.text("Settings\n1 Rotation strategy  2 Early switch percent  3 Return to preferred\n4 Standby warmup  5 Warmup interval  6 Wait for quota recovery\n7 Maximum waiting minutes  8 Automatic reset credits  9 Credit waiting threshold\nB Balanced preset  L Longer standby preset  J Advanced JSON  Enter returns."));
+    println!("\n{}", locale.text("Settings\n1 Rotation strategy  2 Early switch percent  3 Return to preferred\n4 Standby warmup  5 Warmup interval  6 Wait for quota recovery\n7 Maximum waiting minutes  8 Automatic reset credits  9 Credit waiting threshold\n0 Paid overage credits  B Balanced preset  L Longer standby preset  J Advanced JSON  Enter returns."));
     println!(
         "{}",
         locale.text("Presets preserve your reset-credit and paid API choices.")
@@ -116,8 +116,12 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
             }
             serde_json::json!({key: selected.0})
         }
-        "3" | "4" | "6" => {
+        "0" | "3" | "4" | "6" => {
             let (key, label) = match choice.as_str() {
+                "0" => (
+                    "use_overage_credits",
+                    "Use paid overage credits after all subscription windows are exhausted",
+                ),
                 "3" => (
                     "return_to_preferred",
                     "Return to the preferred account after recovery",

@@ -23,6 +23,7 @@ mod quota_probe;
 mod warmup_claim;
 pub use quota_probe::AccountQuotaEvidence;
 pub use quota_probe::AccountQuotaProbe;
+pub use quota_probe::snapshot_has_usable_overage_credits;
 
 const ACCOUNT_RUNTIME_STATE_VERSION: u32 = 1;
 const ACCOUNT_RUNTIME_STATE_FILE: &str = "account-runtime-state.json";

@@ -378,15 +378,20 @@ impl AccountRequestProcessor {
                     Ok(format!("No pass requested. Enable warmup with /account warmup on first.\n\n{text}"))
                 } else { Ok(text) }
             }
-            (_, "warmup" | "resume" | "wait" | "reset-credits") => {
+            (_, "warmup" | "resume" | "wait" | "reset-credits" | "overage-credits") => {
                 let (key, setting) = match verb.as_str() {
-                    "warmup" | "resume" => {
+                    "warmup" | "resume" | "overage-credits" => {
                         let enabled = match value {
                             "on" => true,
                             "off" => false,
                             _ => return Err(invalid_request(format!("Usage: /account {verb} <on|off>"))),
                         };
-                        let key = if verb == "warmup" { "window_warmup" } else { "resume_after_reset" };
+                        let key = match verb.as_str() {
+                            "warmup" => "window_warmup",
+                            "resume" => "resume_after_reset",
+                            "overage-credits" => "use_overage_credits",
+                            _ => unreachable!("matched boolean account-pool setting"),
+                        };
                         (key, serde_json::json!(enabled))
                     }
                     "wait" => {

@@ -39,6 +39,8 @@ fn inventory() -> AccountManagerInventory {
             observed_at: None,
             primary_observed_at: None,
             secondary_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
         reset_credit_count: credits,
         refresh: None,

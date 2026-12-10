@@ -95,6 +95,7 @@ impl AccountProfile {
 
 #[path = "account_quota_observations.rs"]
 mod observations;
+pub use observations::AccountCreditsSnapshot;
 pub use observations::AccountRateLimitWindow;
 pub use observations::AccountRateLimits;
 pub use observations::AccountWindowObservationTimes;
@@ -331,6 +332,9 @@ struct AccountPoolState {
     /// Automatic failover, preemptive rotation, or `activate_automatic` returns to false.
     manual_selection: bool,
     rotation_strategy: AccountPoolRotationStrategy,
+    /// When true, accounts whose regular windows are full may continue via paid overage credits
+    /// once no regular free headroom remains in the pool.
+    use_overage_credits: bool,
 }
 
 impl Default for AccountPoolState {
@@ -344,6 +348,7 @@ impl Default for AccountPoolState {
             pending_return_to_preferred: false,
             manual_selection: false,
             rotation_strategy: AccountPoolRotationStrategy::FillFirst,
+            use_overage_credits: true,
         }
     }
 }
@@ -449,6 +454,15 @@ impl AccountPool {
         state.rotation_strategy = rotation_strategy;
     }
 
+    pub fn set_use_overage_credits(&self, use_overage_credits: bool) {
+        let mut state = self.lock_state();
+        state.use_overage_credits = use_overage_credits;
+    }
+
+    pub fn use_overage_credits(&self) -> bool {
+        self.lock_state().use_overage_credits
+    }
+
     /// Returns a lease for the currently active eligible account. If there is no eligible active
     /// account, automatic selection chooses the next profile using the configured rotation strategy.
     pub fn lease(&self) -> Result<AccountLease, AccountPoolError> {
@@ -460,24 +474,44 @@ impl AccountPool {
             state
                 .accounts
                 .get(&active_id)
-                .filter(|account| account.availability.is_eligible(&now))
-                .map(|account| (active_id, account.profile.priority))
+                .filter(|account| {
+                    account.availability.is_eligible(&now)
+                        && !account_blocked_from_overage_credits(
+                            account,
+                            state.use_overage_credits,
+                            &now,
+                        )
+                })
+                .map(|account| {
+                    (
+                        active_id,
+                        account.profile.priority,
+                        account_selection_tier(account, state.use_overage_credits, &now),
+                    )
+                })
         });
-        if let Some((active_id, active_priority)) = active {
+        if let Some((active_id, active_priority, active_tier)) = active {
             // Return to a more preferred profile when a cooldown has expired, unless the user
-            // explicitly pinned a healthy profile for subsequent turns.
-            let consider_preferred = state.return_to_preferred
-                && !state.manual_selection
-                && (refreshed || state.pending_return_to_preferred);
+            // explicitly pinned a healthy profile for subsequent turns. Also leave an overage-credit
+            // account immediately whenever any free subscription headroom becomes available.
+            let active_using_overage = active_tier == AccountSelectionTier::OverageCredits;
+            let preferred_return_due =
+                state.return_to_preferred && (refreshed || state.pending_return_to_preferred);
+            let consider_preferred =
+                !state.manual_selection && (active_using_overage || preferred_return_due);
             let preferred = consider_preferred
                 .then(|| select_eligible_account(&state, &now))
                 .flatten()
                 .filter(|preferred_id| {
                     preferred_id != &active_id
-                        && state
-                            .accounts
-                            .get(preferred_id)
-                            .is_some_and(|account| account.profile.priority < active_priority)
+                        && state.accounts.get(preferred_id).is_some_and(|account| {
+                            let candidate_tier =
+                                account_selection_tier(account, state.use_overage_credits, &now);
+                            (active_using_overage
+                                && candidate_tier < AccountSelectionTier::OverageCredits)
+                                || (preferred_return_due
+                                    && account.profile.priority < active_priority)
+                        })
                 });
             let selected_id = preferred.unwrap_or(active_id);
             // Consume the latch once we have evaluated preferred return against the current
@@ -1280,13 +1314,15 @@ impl AccountPool {
             || account.preemptive_rotation_until.take().is_some();
         // A bare refusal is authoritative for availability, not a new quota observation.
         // Partial observations keep their ordering timestamp so delayed data cannot replace them.
-        let rate_limits = rate_limits
+        let mut rate_limits = rate_limits
             .filter(|limits| {
-                limits
-                    .primary
-                    .iter()
-                    .chain(limits.secondary.iter())
-                    .any(|window| window.used_percent.is_finite() && window.used_percent >= 0.0)
+                limits.credits.is_some()
+                    || limits.spend_control_reached.is_some()
+                    || limits
+                        .primary
+                        .iter()
+                        .chain(limits.secondary.iter())
+                        .any(|window| window.used_percent.is_finite() && window.used_percent >= 0.0)
             })
             .map(|mut limits| {
                 if let Some(reset_at) = account.quota_reset_observed_at.or(account.quota_reset_at) {
@@ -1294,6 +1330,16 @@ impl AccountPool {
                 }
                 merge_rate_limits_monotonic(&account.rate_limits, limits)
             });
+        // An authoritative exhaustion refusal proves paid credits did not authorize this request.
+        if matches!(merged_availability, AccountAvailability::Exhausted { .. }) {
+            if let Some(limits) = rate_limits.as_mut() {
+                limits.clear_usable_credits();
+            } else if account.rate_limits.has_usable_credits() {
+                let mut cleared = account.rate_limits.clone();
+                cleared.clear_usable_credits();
+                rate_limits = Some(cleared);
+            }
+        }
         let rate_limits_changed = rate_limits
             .as_ref()
             .is_some_and(|rate_limits| account.rate_limits != *rate_limits);
@@ -1439,6 +1485,46 @@ fn select_account(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum AccountSelectionTier {
+    /// Regular subscription window has headroom (or is unknown) and is not preemptively parked.
+    FreeHeadroom,
+    /// Regular subscription window was preemptively parked (e.g. >= 95%) while still below 100%.
+    PreemptivelyParked,
+    /// Regular subscription window is freshly at 100%, and paid overage credits are usable.
+    OverageCredits,
+    /// Regular subscription window is freshly at 100% with no usable paid overage credits.
+    ExhaustedWindow,
+}
+
+fn account_blocked_from_overage_credits(
+    account: &ManagedAccount,
+    use_overage_credits: bool,
+    now: &DateTime<Utc>,
+) -> bool {
+    !use_overage_credits
+        && has_fresh_exhausted_window(&account.rate_limits, now)
+        && account.rate_limits.has_usable_credits()
+}
+
+fn account_selection_tier(
+    account: &ManagedAccount,
+    use_overage_credits: bool,
+    now: &DateTime<Utc>,
+) -> AccountSelectionTier {
+    if has_fresh_exhausted_window(&account.rate_limits, now) {
+        if use_overage_credits && account.rate_limits.has_usable_credits() {
+            AccountSelectionTier::OverageCredits
+        } else {
+            AccountSelectionTier::ExhaustedWindow
+        }
+    } else if account.preemptive_rotation_until.is_some() {
+        AccountSelectionTier::PreemptivelyParked
+    } else {
+        AccountSelectionTier::FreeHeadroom
+    }
+}
+
 fn select_fill_first(
     state: &AccountPoolState,
     now: &DateTime<Utc>,
@@ -1447,10 +1533,14 @@ fn select_fill_first(
     state
         .accounts
         .values()
-        .filter(|account| account_is_eligible(account, now, eligibility))
+        .filter(|account| account_is_eligible(account, state.use_overage_credits, now, eligibility))
         .min_by(|left, right| {
-            has_fresh_exhausted_window(&left.rate_limits, now)
-                .cmp(&has_fresh_exhausted_window(&right.rate_limits, now))
+            account_selection_tier(left, state.use_overage_credits, now)
+                .cmp(&account_selection_tier(
+                    right,
+                    state.use_overage_credits,
+                    now,
+                ))
                 .then_with(|| {
                     left.preemptive_rotation_until
                         .is_some()
@@ -1472,10 +1562,14 @@ fn select_earliest_reset(
     state
         .accounts
         .values()
-        .filter(|account| account_is_eligible(account, now, eligibility))
+        .filter(|account| account_is_eligible(account, state.use_overage_credits, now, eligibility))
         .min_by(|left, right| {
-            has_fresh_exhausted_window(&left.rate_limits, now)
-                .cmp(&has_fresh_exhausted_window(&right.rate_limits, now))
+            account_selection_tier(left, state.use_overage_credits, now)
+                .cmp(&account_selection_tier(
+                    right,
+                    state.use_overage_credits,
+                    now,
+                ))
                 .then_with(|| {
                     left.preemptive_rotation_until
                         .is_some()
@@ -1496,10 +1590,14 @@ fn select_least_used(
     state
         .accounts
         .values()
-        .filter(|account| account_is_eligible(account, now, eligibility))
+        .filter(|account| account_is_eligible(account, state.use_overage_credits, now, eligibility))
         .min_by(|left, right| {
-            has_fresh_exhausted_window(&left.rate_limits, now)
-                .cmp(&has_fresh_exhausted_window(&right.rate_limits, now))
+            account_selection_tier(left, state.use_overage_credits, now)
+                .cmp(&account_selection_tier(
+                    right,
+                    state.use_overage_credits,
+                    now,
+                ))
                 .then_with(|| {
                     left.preemptive_rotation_until
                         .is_some()
@@ -1574,9 +1672,13 @@ fn least_used_key(account: &ManagedAccount, now: &DateTime<Utc>) -> LeastUsedKey
 
 fn account_is_eligible(
     account: &ManagedAccount,
+    use_overage_credits: bool,
     now: &DateTime<Utc>,
     eligibility: AutomaticSelectionEligibility,
 ) -> bool {
+    if account_blocked_from_overage_credits(account, use_overage_credits, now) {
+        return false;
+    }
     account.availability.is_eligible(now)
         || (eligibility == AutomaticSelectionEligibility::IncludeDueResetCooldowns
             && matches!(account.availability, AccountAvailability::Exhausted { .. })
@@ -2388,6 +2490,8 @@ mod tests {
             observed_at: Some(Utc::now() - chrono::Duration::minutes(1)),
 
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         };
         let incoming = AccountRateLimits {
             primary: Some(AccountRateLimitWindow {
@@ -2399,6 +2503,8 @@ mod tests {
             observed_at: Some(Utc::now()),
 
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         };
         let merged = merge_rate_limits_monotonic(&existing, incoming);
         assert_eq!(
@@ -3288,6 +3394,8 @@ mod tests {
                 }),
                 observed_at: Some(initial_observed),
                 window_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
             },
         )
         .expect("update heavy_weekly");
@@ -3308,6 +3416,8 @@ mod tests {
                 }),
                 observed_at: Some(initial_observed),
                 window_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
             },
         )
         .expect("update balanced");
@@ -3346,6 +3456,8 @@ mod tests {
                     }),
                     observed_at: Some(stale_observed),
                     window_observed_at: None,
+                    credits: None,
+                    spend_control_reached: None,
                 },
             )
             .expect("update stale 100% weekly");
@@ -3355,5 +3467,127 @@ mod tests {
             .activate_fill_first()
             .expect("select unknown before unreset 100% weekly");
         assert_eq!(fallback.profile().id, unknown.id);
+    }
+
+    #[tokio::test]
+    async fn overage_credits_tier_fallback_and_toggle_and_failure_clearing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pool = AccountPool::new();
+        let no_credits = profile("no-credits", 0);
+        let with_credits = profile("with-credits", 1);
+        let free_standby = profile("free-standby", 2);
+        for p in [&no_credits, &with_credits, &free_standby] {
+            pool.register(p.clone(), test_auth_manager(dir.path()).await)
+                .expect("register");
+        }
+
+        let now = Utc::now();
+        let reset = now + Duration::hours(4);
+        let full_window = AccountRateLimitWindow {
+            used_percent: 100.0,
+            resets_at: Some(reset),
+            window_minutes: Some(300),
+        };
+        pool.update_rate_limits(
+            &no_credits.id,
+            AccountRateLimits {
+                primary: Some(full_window.clone()),
+                secondary: None,
+                observed_at: Some(now),
+                window_observed_at: None,
+                credits: Some(AccountCreditsSnapshot {
+                    has_credits: false,
+                    unlimited: false,
+                    balance: None,
+                }),
+                spend_control_reached: Some(false),
+            },
+        )
+        .expect("update no-credits");
+        pool.update_rate_limits(
+            &with_credits.id,
+            AccountRateLimits {
+                primary: Some(full_window),
+                secondary: None,
+                observed_at: Some(now),
+                window_observed_at: None,
+                credits: Some(AccountCreditsSnapshot {
+                    has_credits: true,
+                    unlimited: false,
+                    balance: Some("15.00".into()),
+                }),
+                spend_control_reached: Some(false),
+            },
+        )
+        .expect("update with-credits");
+        pool.update_rate_limits(
+            &free_standby.id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 40.0,
+                    resets_at: Some(reset),
+                    window_minutes: Some(300),
+                }),
+                secondary: None,
+                observed_at: Some(now),
+                window_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
+            },
+        )
+        .expect("update free-standby");
+
+        // Free headroom always wins over an overage-credits account.
+        let free_lease = pool.lease().expect("lease free standby");
+        assert_eq!(free_lease.profile().id, free_standby.id);
+
+        // Once the free standby is exhausted, overage credits beat the 100% no-credits account
+        // even though no-credits has higher priority (0 < 1).
+        pool.mark_exhausted(&free_lease, Some(now + Duration::hours(2)))
+            .expect("exhaust free standby");
+        let credits_lease = pool.lease().expect("lease overage-credits account");
+        assert_eq!(credits_lease.profile().id, with_credits.id);
+
+        // Disabling `use_overage_credits` stops leasing the 100%-window credits account and falls
+        // through to the non-credit account instead of spending paid credits.
+        pool.set_use_overage_credits(false);
+        let fallback_without_overage = pool.lease().expect("skip blocked overage account");
+        assert_eq!(fallback_without_overage.profile().id, no_credits.id);
+
+        // If the remaining non-credit account is also exhausted while `use_overage_credits` is off,
+        // no account is leased rather than burning paid credits.
+        pool.mark_exhausted(&fallback_without_overage, Some(reset))
+            .expect("exhaust no-credits");
+        assert_eq!(
+            pool.lease().err(),
+            Some(AccountPoolError::NoEligibleAccount)
+        );
+
+        // Re-enabling `use_overage_credits` restores leasing `with_credits`.
+        pool.set_use_overage_credits(true);
+        let credits_lease = pool.lease().expect("re-enabled overage credits");
+        assert_eq!(credits_lease.profile().id, with_credits.id);
+
+        // If any free account recovers while we are on paid credits, `lease()` immediately leaves
+        // the overage-credits seat even if the recovered free account has a higher priority number.
+        pool.reset_rate_limits(&free_standby.id)
+            .expect("recover free standby");
+        let returned_free = pool.lease().expect("return to recovered free seat");
+        assert_eq!(returned_free.profile().id, free_standby.id);
+
+        // Re-exhausting free standby returns to `with_credits`; an authoritative exhaustion refusal
+        // clears stale optimistic `has_credits` on that profile.
+        pool.mark_exhausted(&returned_free, Some(reset))
+            .expect("re-exhaust free standby");
+        let credits_lease = pool.lease().expect("back to overage credits");
+        assert_eq!(credits_lease.profile().id, with_credits.id);
+        pool.mark_exhausted(&credits_lease, Some(reset))
+            .expect("exhaust overage credits");
+        let exhausted_snapshot = pool
+            .snapshots()
+            .into_iter()
+            .find(|s| s.profile.id == with_credits.id)
+            .expect("snapshot");
+        assert!(!exhausted_snapshot.rate_limits.has_usable_credits());
     }
 }

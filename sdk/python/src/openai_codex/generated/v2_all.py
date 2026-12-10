@@ -107,6 +107,12 @@ class AccountPoolRateLimits(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    credits: Annotated[
+        CreditsSnapshot | None,
+        Field(
+            description="Paid overage credit balance observed on this account, if reported by the backend."
+        ),
+    ] = None
     observed_at: Annotated[int | None, Field(alias="observedAt")] = None
     primary: AccountPoolRateLimitWindow | None = None
     primary_observed_at: Annotated[
@@ -122,6 +128,13 @@ class AccountPoolRateLimits(BaseModel):
         Field(
             alias="secondaryObservedAt",
             description="Time of accepted secondary evidence; omitted windows keep their previous time.",
+        ),
+    ] = None
+    spend_control_reached: Annotated[
+        bool | None,
+        Field(
+            alias="spendControlReached",
+            description="Backend-reported spend-control block state for paid overage usage.",
         ),
     ] = None
 

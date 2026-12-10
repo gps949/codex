@@ -4,9 +4,25 @@ use codex_protocol::protocol::RateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow;
 
 use super::*;
+use crate::AccountCreditsSnapshot;
 use crate::AccountRateLimitWindow;
 use crate::CodexAuth;
 use crate::account_pool::QuotaProbeGuard;
+
+/// Whether a single Codex `RateLimitSnapshot` reports usable paid overage credits without
+/// backend spend-control, individual-limit, or rate-limit blockers.
+pub fn snapshot_has_usable_overage_credits(snapshot: &RateLimitSnapshot) -> bool {
+    snapshot.spend_control_reached != Some(true)
+        && !snapshot
+            .individual_limit
+            .as_ref()
+            .is_some_and(|limit| limit.remaining_percent <= 0)
+        && snapshot.rate_limit_reached_type.is_none()
+        && snapshot
+            .credits
+            .as_ref()
+            .is_some_and(|credits| credits.unlimited || credits.has_credits)
+}
 
 /// Backend metadata retained by the usage reader; an ordinary quota snapshot is insufficient.
 pub struct AccountQuotaEvidence<'a> {
@@ -14,6 +30,10 @@ pub struct AccountQuotaEvidence<'a> {
     pub ordinary_usage_allowed: Option<bool>,
     pub account_id: Option<&'a str>,
     pub user_id: Option<&'a str>,
+    /// When true, usable paid overage credits without spend-control or rate-limit blockers may
+    /// recover an exhausted seat even when regular windows are at 100% or ordinary usage is
+    /// denied.
+    pub allow_overage_credits: bool,
 }
 
 /// Opaque, single-use token captured before issuing a profile-specific usage GET.
@@ -154,7 +174,7 @@ impl AccountRuntimeStateStore {
         probe: AccountQuotaProbe,
         evidence: AccountQuotaEvidence<'_>,
     ) -> Result<bool, AccountRuntimeStateError> {
-        if evidence.ordinary_usage_allowed != Some(true)
+        if evidence.ordinary_usage_allowed.is_none()
             || evidence.account_id != Some(probe.account_id.as_str())
             || evidence.user_id != Some(probe.user_id.as_str())
         {
@@ -177,36 +197,82 @@ impl AccountRuntimeStateStore {
         {
             return Ok(false);
         }
-        let window = |window: &RateLimitWindow| -> Option<AccountRateLimitWindow> {
-            let resets_at = window
-                .resets_at
-                .and_then(|time| DateTime::from_timestamp(time, 0))?;
-            if !window.used_percent.is_finite()
-                || !(0.0..100.0).contains(&window.used_percent)
-                || window.window_minutes.is_none_or(|minutes| minutes <= 0)
-                || resets_at <= probe.started_at
-            {
-                return None;
-            }
-            Some(AccountRateLimitWindow {
-                used_percent: window.used_percent,
-                resets_at: Some(resets_at),
-                window_minutes: window.window_minutes,
-            })
-        };
-        let Some(primary) = snapshot.primary.as_ref().and_then(window) else {
+        let overage_credits_allowed =
+            evidence.allow_overage_credits && snapshot_has_usable_overage_credits(snapshot);
+        if evidence.ordinary_usage_allowed != Some(true) && !overage_credits_allowed {
             return Ok(false);
-        };
-        // The normalized backend type cannot distinguish an omitted secondary field from an
-        // authoritative non-applicable window. Unknown quota cannot establish that distinction.
-        let Some(secondary) = snapshot.secondary.as_ref().and_then(window) else {
+        }
+        let parse_window =
+            |window: &RateLimitWindow, allow_full: bool| -> Option<AccountRateLimitWindow> {
+                let resets_at = window
+                    .resets_at
+                    .and_then(|time| DateTime::from_timestamp(time, 0))?;
+                let valid_percent = if allow_full {
+                    (0.0..=100.0).contains(&window.used_percent)
+                } else {
+                    (0.0..100.0).contains(&window.used_percent)
+                };
+                if !window.used_percent.is_finite()
+                    || !valid_percent
+                    || window.window_minutes.is_none_or(|minutes| minutes <= 0)
+                    || resets_at <= probe.started_at
+                {
+                    return None;
+                }
+                Some(AccountRateLimitWindow {
+                    used_percent: window.used_percent,
+                    resets_at: Some(resets_at),
+                    window_minutes: window.window_minutes,
+                })
+            };
+        let credits = snapshot
+            .credits
+            .as_ref()
+            .map(|credits| AccountCreditsSnapshot {
+                has_credits: credits.has_credits,
+                unlimited: credits.unlimited,
+                balance: credits.balance.clone(),
+            });
+        let (primary, secondary) = if evidence.ordinary_usage_allowed == Some(true)
+            && let Some(primary) = snapshot
+                .primary
+                .as_ref()
+                .and_then(|window| parse_window(window, /*allow_full*/ false))
+            && let Some(secondary) = snapshot
+                .secondary
+                .as_ref()
+                .and_then(|window| parse_window(window, /*allow_full*/ false))
+        {
+            (Some(primary), Some(secondary))
+        } else if overage_credits_allowed {
+            let primary = match snapshot.primary.as_ref() {
+                Some(window) => match parse_window(window, /*allow_full*/ true) {
+                    Some(parsed) => Some(parsed),
+                    None => return Ok(false),
+                },
+                None => None,
+            };
+            let secondary = match snapshot.secondary.as_ref() {
+                Some(window) => match parse_window(window, /*allow_full*/ true) {
+                    Some(parsed) => Some(parsed),
+                    None => return Ok(false),
+                },
+                None => None,
+            };
+            if primary.is_none() && secondary.is_none() {
+                return Ok(false);
+            }
+            (primary, secondary)
+        } else {
             return Ok(false);
         };
         let limits = AccountRateLimits {
-            primary: Some(primary),
-            secondary: Some(secondary),
+            primary,
+            secondary,
             observed_at: Some(probe.started_at),
             window_observed_at: None,
+            credits,
+            spend_control_reached: snapshot.spend_control_reached,
         };
         let reset_at = probe.recovery_at;
         self.commit_quota_probe(pool, probe, limits, reset_at)

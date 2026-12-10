@@ -288,6 +288,7 @@ fn account_config_controls_preserve_comments_and_disable_early_rotation() {
         vec!["set-resume-after-reset", "true"],
         vec!["set-max-reset-wait-minutes", "120"],
         vec!["set-auto-reset-credits", "when_pool_exhausted"],
+        vec!["set-use-overage-credits", "false"],
     ] {
         let output = Command::new(cargo_bin("codex").unwrap())
             .env("CODEX_HOME", home.path())
@@ -314,6 +315,7 @@ fn account_config_controls_preserve_comments_and_disable_early_rotation() {
             resume_after_reset = true
             max_reset_wait_minutes = 120
             auto_reset_credits = "when_pool_exhausted"
+            use_overage_credits = false
         })
     );
     let show = Command::new(cargo_bin("codex").unwrap())
@@ -329,6 +331,7 @@ fn account_config_controls_preserve_comments_and_disable_early_rotation() {
     );
     assert!(text.contains("window_warmup=false"), "{text}");
     assert!(text.contains("max_reset_wait_minutes=120"), "{text}");
+    assert!(text.contains("use_overage_credits=false"), "{text}");
     let before = std::fs::read(&config_path).unwrap();
     for args in [
         ["set-preemptive-switch-percent", "NaN"],

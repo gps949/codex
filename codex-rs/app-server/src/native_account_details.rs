@@ -49,15 +49,19 @@ impl FrozenAccountInventory {
                     MenuPage::Usage(_) => {
                         let mut choices = Vec::new();
                         match &account.detail {
-                            AccountDetail::Subscription { plan, email, primary, secondary, primary_observed_at, secondary_observed_at, credits, .. } => {
+                            AccountDetail::Subscription { plan, email, primary, secondary, primary_observed_at, secondary_observed_at, credits, paid_credits, spend_control_reached, .. } => {
                                 for (en, zh, window, observed) in [("Primary quota", "主额度", primary.as_ref(), *primary_observed_at), ("Secondary quota", "次额度", secondary.as_ref(), *secondary_observed_at)] {
                                     let mut detail = window_quota(language.text("Used", "已用"), window, now, language);
                                     if let Some(reset) = window.and_then(|window| window.resets_at) { detail.push_str(&format!("\n{}: {}", language.text("Reset", "重置"), timestamp(reset))); }
                                     detail.push_str(&format!("\n{}", observation_age(observed, now, language)));
                                     choices.push(nav(en, zh, detail, page));
                                 }
-                                choices.push(nav("Identity", "账号身份", format!("{plan}\n{}\nID: {}\n{}: {}", email.as_deref().unwrap_or("Unknown"), account.id,
-                                    language.text("Reset credits (cached)", "重置券（缓存）"), credits.map(|value| value.to_string()).unwrap_or_else(|| "?".into())), page));
+                                let mut identity = format!("{plan}\n{}\nID: {}\n{}: {}", email.as_deref().unwrap_or("Unknown"), account.id,
+                                    language.text("Reset credits (cached)", "重置券（缓存）"), credits.map(|value| value.to_string()).unwrap_or_else(|| "?".into()));
+                                if let Some(summary) = format_native_paid_credits(paid_credits.as_ref(), *spend_control_reached, language) {
+                                    identity.push_str(&format!("\n{}: {summary}", language.text("Paid credits", "付费余额")));
+                                }
+                                choices.push(nav("Identity", "账号身份", identity, page));
                                 if let Some(status) = quota_details::status_description(account, language, now) {
                                     choices.push(nav("Quota check and status", "查询结果与状态", status, page));
                                 }
@@ -114,4 +118,38 @@ impl FrozenAccountInventory {
                     _ => unreachable!("matched account page"),
                 }
     }
+}
+
+fn format_native_paid_credits(
+    credits: Option<&ManagedCredits>,
+    spend_control_reached: Option<bool>,
+    language: NativeAccountLanguage,
+) -> Option<String> {
+    if spend_control_reached == Some(true) {
+        return Some(language.text("Limit reached", "已达上限").into());
+    }
+    let credits = credits?;
+    if credits.unlimited {
+        return Some(language.text("Unlimited", "无限制").into());
+    }
+    if !credits.has_credits {
+        return None;
+    }
+    let trimmed = credits.balance.as_deref().map(str::trim).unwrap_or("");
+    let units = if let Ok(int_value) = trimmed.parse::<i64>()
+        && int_value > 0
+    {
+        Some(int_value.to_string())
+    } else if let Ok(value) = trimmed.parse::<f64>()
+        && value.is_finite()
+        && value > 0.0
+    {
+        Some((value.round() as i64).to_string())
+    } else {
+        None
+    };
+    Some(match units {
+        Some(units) => format!("{units} {}", language.text("credits", "额度")),
+        None => language.text("Available", "可用").into(),
+    })
 }

@@ -219,6 +219,7 @@ fn mobile_account_settings_explain_effective_controls() {
     Warmup: off; every 5 min, uses a tiny request
     Wait and resume: on; up to 120 min, cancellable
     Auto reset credits: only when all accounts exhaust and natural reset is more than 60 min away
+    Paid overage credits: on (only after all free windows exhaust)
 
     Controls
     /account overview
@@ -229,6 +230,7 @@ fn mobile_account_settings_explain_effective_controls() {
     /account resume on|off
     /account wait <minutes: 0..1440>
     /account reset-credits never|when-pool-exhausted
+    /account overage-credits on|off
 
     Quota observations are not additive balances. Partial output or unresolved tools may require manual reconciliation.
     ");
@@ -430,4 +432,28 @@ fn mobile_account_overview_renders_visual_bars_and_pool_summary() {
         rendered.contains("[██████████] 100% used (0% left)"),
         "{rendered}"
     );
+}
+
+#[test]
+fn mobile_account_detail_shows_paid_credits_summary() {
+    let mut pool = pool();
+    pool.accounts[0].rate_limits.credits = Some(codex_app_server_protocol::CreditsSnapshot {
+        has_credits: true,
+        unlimited: false,
+        balance: Some("15.4".into()),
+    });
+    let text = detail(&pool, "Work").unwrap();
+    assert!(text.contains("Paid credits: 15 credits"), "{text}");
+
+    pool.accounts[0].rate_limits.credits = Some(codex_app_server_protocol::CreditsSnapshot {
+        has_credits: false,
+        unlimited: true,
+        balance: None,
+    });
+    let unlimited = detail(&pool, "Work").unwrap();
+    assert!(unlimited.contains("Paid credits: unlimited"), "{unlimited}");
+
+    pool.accounts[0].rate_limits.spend_control_reached = Some(true);
+    let capped = detail(&pool, "Work").unwrap();
+    assert!(capped.contains("Paid credits: limit reached"), "{capped}");
 }

@@ -393,6 +393,12 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
+    if execution_auth_mode.is_pooled()
+        && let Some(message) = crate::failover_turn::overage_credits_notice(execution_auth.as_ref())
+    {
+        sess.send_event(&turn_context, EventMsg::Warning(WarningEvent { message }))
+            .await;
+    }
     let pre_compact_history = sess.clone_history().await;
     let api_target = turn_context.extension_data.get::<ApiExecutionTarget>();
     if let Some(target) = &api_target {
@@ -2616,6 +2622,15 @@ async fn run_sampling_request(
                                 )
                                 .await;
                             }
+                            if let Some(message) = crate::failover_turn::overage_credits_notice(
+                                execution_auth.as_ref(),
+                            ) {
+                                sess.send_event(
+                                    &turn_context,
+                                    EventMsg::Warning(WarningEvent { message }),
+                                )
+                                .await;
+                            }
                             // Drop any websocket/turn-state bound to the exhausted account before
                             // the next profile sends — cached reuse would keep the old identity.
                             sess.services
@@ -2707,6 +2722,17 @@ async fn run_sampling_request(
                                     }),
                                 )
                                 .await;
+                                if let Some(message) =
+                                    crate::failover_turn::overage_credits_notice(
+                                        execution_auth.as_ref(),
+                                    )
+                                {
+                                    sess.send_event(
+                                        &turn_context,
+                                        EventMsg::Warning(WarningEvent { message }),
+                                    )
+                                    .await;
+                                }
                                 sess.services
                                     .model_client
                                     .replace_session_for_execution_identity_change(client_session);

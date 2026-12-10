@@ -197,6 +197,7 @@ pub(super) fn render_account_view_and_exit(
                 .effective_preemptive_switch_percent()
                 .map(|percent| format!("{percent:.0}%"))
                 .unwrap_or_else(|| "disabled".into()),
+            use_overage_credits: config.account_pool.effective_use_overage_credits(),
         }),
     };
     let inventory = AccountInventory {

@@ -149,6 +149,19 @@
       hostNow: Math.floor(guidance.now()),
     });
   }
+  function formatPaidCredits(account, includeNone = false) {
+    const limits = account.rateLimits || {};
+    if (limits.spendControlReached === true) return t("Limit reached");
+    const credits = limits.credits;
+    if (!credits) return null;
+    if (credits.unlimited) return t("Unlimited");
+    if (!credits.hasCredits) return includeNone ? t("None") : null;
+    const raw = typeof credits.balance === "string" ? credits.balance.trim() : "";
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0)
+      return t("{count} credits", { count: Math.round(parsed) });
+    return t("Available");
+  }
   function quota(account, name) {
     const limits = account.rateLimits || {};
     const window = limits[name];
@@ -498,7 +511,7 @@
     $("account-count").textContent = `(${inventory.accounts.length})`;
     const settings = inventory.settings || {};
     $("settings-summary").textContent = t(
-      "{strategy} · Standby warmup {warmup} · Automatic reset credits {credits}",
+      "{strategy} · Standby warmup {warmup} · Paid credits {overage} · Automatic reset credits {credits}",
       {
         strategy: t(
           settings.rotation_strategy === "earliest_reset"
@@ -508,6 +521,7 @@
               : "Priority order",
         ),
         warmup: t(settings.window_warmup === false ? "Off" : "On"),
+        overage: t(settings.use_overage_credits === false ? "Off" : "On"),
         credits: t(
           settings.auto_reset_credits === "when_pool_exhausted"
             ? "on when pool exhausted"
@@ -663,6 +677,14 @@
       else if (account.refresh && !account.refresh.succeeded)
         availability.append(
           element("small", t("Refresh failed; cached quota retained")),
+        );
+      const paidCredits = formatPaidCredits(account);
+      if (paidCredits)
+        availability.append(
+          element(
+            "small",
+            t("Paid credits: {value}", { value: paidCredits }),
+          ),
         );
       const primary = element("td");
       primary.append(quota(account, "primary"));
@@ -979,6 +1001,7 @@
           definitions([
             ["Login", guidance.status(account.loginState)],
             ["Availability", guidance.status(account.availability)],
+            ["Paid credits", formatPaidCredits(account, true)],
             ["Reset credits", account.resetCreditCount],
           ]),
         );
@@ -1977,6 +2000,14 @@
         60,
         "Skip automatic redemption when a natural reset is within this many minutes. Waiting does not spend credits.",
         { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1, required: true },
+      ],
+      [
+        "use_overage_credits",
+        "Use paid overage credits",
+        "checkbox",
+        true,
+        "Allow paid account credits (Extra Usage) only after all free subscription windows are exhausted. Returns automatically when free quota recovers.",
+        {},
       ],
     ];
     openDialog(

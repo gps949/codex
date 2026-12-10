@@ -407,11 +407,13 @@ impl FrozenAccountInventory {
                             codex_config::AutoResetCredits::Never => language.text("Currently never; confirm to allow redemption after pool exhaustion", "当前从不用券；确认后允许订阅池耗尽后兑换"),
                             codex_config::AutoResetCredits::WhenPoolExhausted => language.text("Currently after pool exhaustion; confirm to never redeem automatically", "当前订阅池耗尽后用券；确认后不再自动兑换"),
                         }, MenuOperation::Setting(4)),
-                        toggle("Return to preferred", "回到首选账号", settings.effective_return_to_preferred(), 5), nav("Pool actions", "账号池操作", "".into(), MenuPage::Settings(2)), back(MenuPage::Settings(0))],
+                        toggle("Return to preferred", "回到首选账号", settings.effective_return_to_preferred(), 5), nav("More settings", "更多设置", "".into(), MenuPage::Settings(2)), back(MenuPage::Settings(0))],
+                    2 => vec![toggle("Paid overage credits", "付费余额兜底", settings.effective_use_overage_credits(), 6),
+                        nav("Pool actions", "账号池操作", "".into(), MenuPage::Settings(3)), back(MenuPage::Settings(1))],
                     _ => vec![choice(language.text("Use subscriptions automatically", "自动使用订阅池"), language.text("Exit manual API selection; preserve quota cooldowns", "退出手动 API 选择；保留额度冷却"), MenuAction::Automatic),
                         action("Add subscription account", "添加订阅账号", language.text("Start browser verification on this host", "开始主机上的浏览器验证流程"), MenuOperation::Add),
                         nav("Refresh pool in batches", "分批刷新账号池", language.text("Check at most four accounts per confirmation", "每次最多查询 4 个账号").into(), MenuPage::Refresh(0)),
-                        action("Disable paid fallback", "关闭付费兜底", language.text("Keep third-party API available for manual selection only", "第三方 API 仅保留手动选择"), MenuOperation::FallbackOff), back(MenuPage::Settings(1))],
+                        action("Disable paid fallback", "关闭付费兜底", language.text("Keep third-party API available for manual selection only", "第三方 API 仅保留手动选择"), MenuOperation::FallbackOff), back(MenuPage::Settings(2))],
                 };
                 MenuQuestion::new(language.text("Pool settings", "账号池设置"), choices)
             }
@@ -452,7 +454,7 @@ impl FrozenAccountInventory {
                     ),
                     MenuOperation::RefreshAll,
                 ));
-                choices.push(back(MenuPage::Settings(2)));
+                choices.push(back(MenuPage::Settings(3)));
                 MenuQuestion::new(
                     language.text("Refresh quota batch", "分批刷新额度"),
                     choices,

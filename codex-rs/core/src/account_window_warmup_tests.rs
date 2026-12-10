@@ -102,6 +102,8 @@ fn merge_account_rate_limits_monotonic_keeps_started_primary() {
         observed_at: Some(Utc::now() - chrono::Duration::seconds(30)),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let incoming = AccountRateLimits {
         primary: Some(AccountRateLimitWindow {
@@ -113,6 +115,8 @@ fn merge_account_rate_limits_monotonic_keeps_started_primary() {
         observed_at: Some(Utc::now()),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let merged = merge_account_rate_limits_monotonic(Some(&existing), incoming);
     assert_eq!(
@@ -269,6 +273,8 @@ async fn warmup_request_fixture_with_sse(
             observed_at: Some(Utc::now()),
 
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )?;
 
@@ -855,6 +861,8 @@ async fn warmup_refreshes_expired_quota_before_generating() -> anyhow::Result<()
             observed_at: Some(Utc::now() - chrono::Duration::hours(5)),
 
             window_observed_at: None,
+            credits: None,
+            spend_control_reached: None,
         },
     )?;
     let reset_at = Utc::now().timestamp() + 17000;

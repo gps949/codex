@@ -113,6 +113,8 @@ async fn warmup_discovers_quota_when_another_window_refreshed_stale_exhaustion()
                     primary: Some(now),
                     secondary: secondary_observed_at,
                 }),
+                credits: None,
+                spend_control_reached: None,
             },
         )?;
         run_warmup_pass(&fixture.pool, &fixture.config).await?;
@@ -306,6 +308,8 @@ fn primary_usage_without_reset_must_be_recent_to_skip_preflight() {
         observed_at: Some(Utc::now() - chrono::Duration::hours(6)),
 
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     assert!(!account_primary_started(&limits));
     limits.observed_at = Some(Utc::now());

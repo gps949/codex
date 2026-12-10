@@ -311,6 +311,7 @@ impl AccountManager {
             .rate_limit_reset_credits
             .as_ref()
             .and_then(|credits| credits.available_count.try_into().ok());
+        let allow_overage_credits = self.config.account_pool.effective_use_overage_credits();
         let recovered = if let (Some(pool), Some(probe)) = (pool, probe) {
             store.reconcile_quota_probe(
                 pool,
@@ -320,6 +321,7 @@ impl AccountManager {
                     ordinary_usage_allowed: response.ordinary_usage_allowed,
                     account_id: response.account_id.as_deref(),
                     user_id: response.user_id.as_deref(),
+                    allow_overage_credits,
                 },
             )?
         } else {
@@ -357,6 +359,14 @@ impl AccountManager {
                     secondary: snapshot.secondary.as_ref().map(window),
                     observed_at: Some(observed_at),
                     window_observed_at: None,
+                    credits: snapshot.credits.as_ref().map(|credits| {
+                        codex_login::AccountCreditsSnapshot {
+                            has_credits: credits.has_credits,
+                            unlimited: credits.unlimited,
+                            balance: credits.balance.clone(),
+                        }
+                    }),
+                    spend_control_reached: snapshot.spend_control_reached,
                 },
             )?;
         }

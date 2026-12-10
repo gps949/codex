@@ -259,15 +259,24 @@ fn quota_snapshot(
         .secondary
         .filter(|window| window.used_percent.is_finite())
         .map(window);
+    let credits =
+        account
+            .rate_limits
+            .credits
+            .map(|credits| codex_app_server_protocol::CreditsSnapshot {
+                has_credits: credits.has_credits,
+                unlimited: credits.unlimited,
+                balance: credits.balance,
+            });
     Some(codex_app_server_protocol::RateLimitSnapshot {
         limit_id: Some("codex".into()),
         limit_name: crate::mobile_account_status::quota_caption(response),
         normal_model_slug: None,
         primary,
         secondary,
-        credits: None,
+        credits,
         individual_limit: None,
-        spend_control_reached: None,
+        spend_control_reached: account.rate_limits.spend_control_reached,
         plan_type: identity.plan_type,
         rate_limit_reached_type: None,
     })

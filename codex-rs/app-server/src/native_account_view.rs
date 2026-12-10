@@ -1,6 +1,7 @@
 //! Bounded account metadata and short native-question presentation.
 
 use crate::account_management::AccountManagerInventory;
+use crate::account_management::ManagedCredits;
 use crate::account_management::ManagedRateLimitWindow;
 use crate::account_management::RefreshStatus;
 use crate::native_account_capabilities::NativeAccountLanguage;
@@ -82,6 +83,8 @@ enum AccountDetail {
         primary_observed_at: Option<i64>,
         secondary_observed_at: Option<i64>,
         credits: Option<u64>,
+        paid_credits: Option<ManagedCredits>,
+        spend_control_reached: Option<bool>,
         refresh: Option<RefreshStatus>,
         cooldown_until: Option<i64>,
         backend_resets_at: Option<i64>,
@@ -255,6 +258,8 @@ impl FrozenAccountInventory {
                     primary_observed_at: account.rate_limits.primary_observed_at,
                     secondary_observed_at: account.rate_limits.secondary_observed_at,
                     credits: account.reset_credit_count,
+                    paid_credits: account.rate_limits.credits,
+                    spend_control_reached: account.rate_limits.spend_control_reached,
                     refresh: account.refresh,
                     cooldown_until: account.cooldown_until,
                     backend_resets_at: account.backend_resets_at,

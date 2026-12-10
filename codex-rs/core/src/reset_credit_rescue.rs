@@ -293,6 +293,7 @@ pub(crate) async fn try_reset_credit_rescue(
                             ordinary_usage_allowed: observed.ordinary_usage_allowed,
                             account_id: observed.account_id.as_deref(),
                             user_id: observed.user_id.as_deref(),
+                            allow_overage_credits: false,
                         },
                     )
                     .ok()?,

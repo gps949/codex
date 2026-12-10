@@ -139,6 +139,8 @@ fn quota_samples_have_explicit_age_column_and_numeric_alignment() {
                     primary: Some(now - chrono::Duration::minutes(primary_age)),
                     secondary: Some(now - chrono::Duration::minutes(secondary_age)),
                 }),
+                credits: None,
+                spend_control_reached: None,
             };
             if index == 2 {
                 row.availability = "cooldown".into();
@@ -194,6 +196,8 @@ fn elapsed_resets_and_mixed_durations_do_not_claim_current_five_hour_usage() {
         }),
         observed_at: Some(now - chrono::Duration::minutes(25)),
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let mut other = data.accounts[0].clone();
     other.profile_id = "acct-00000000000000000002-1".into();
@@ -233,6 +237,8 @@ fn ambiguous_labels_keep_profile_ids_and_details_keep_original_stale_values() {
         secondary: None,
         observed_at: Some(now - chrono::Duration::minutes(20)),
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     let output = render(
         &data,
@@ -271,6 +277,8 @@ fn partial_sample_times_do_not_borrow_newer_watermark_and_future_usage_is_unknow
             primary: None,
             secondary: Some(now),
         }),
+        credits: None,
+        spend_control_reached: None,
     };
     let unknown_time = render(
         &data,
@@ -336,6 +344,8 @@ fn narrow_pool_cards_keep_login_and_quota_cooldown_separate() {
         secondary: None,
         observed_at: Some(now - chrono::Duration::minutes(5)),
         window_observed_at: None,
+        credits: None,
+        spend_control_reached: None,
     };
     insta::assert_snapshot!(render(
         &data,
@@ -367,6 +377,8 @@ fn details_keep_full_email_and_unknown_independent_cache_ages() {
             primary: Some(now - chrono::Duration::minutes(5)),
             secondary: Some(now + chrono::Duration::hours(1)),
         }),
+        credits: None,
+        spend_control_reached: None,
     };
     let output = render(
         &data,
@@ -547,4 +559,63 @@ fn an_email_matching_another_accounts_label_keeps_profile_selectors_visible() {
     );
     assert!(output.contains("PROFILE"));
     insta::assert_snapshot!(output);
+}
+
+#[test]
+fn paid_credits_column_and_details_show_balance_unlimited_and_spend_limit() {
+    let mut data = inventory();
+    data.settings = Some(PoolSettings {
+        rotation_strategy: "fill_first".into(),
+        return_to_preferred: true,
+        preemptive_switch: "95%".into(),
+        use_overage_credits: true,
+    });
+    data.accounts[0].rate_limits.credits = Some(codex_login::AccountCreditsSnapshot {
+        has_credits: true,
+        unlimited: false,
+        balance: Some("15.4".into()),
+    });
+    let mut unlimited = data.accounts[0].clone();
+    unlimited.profile_id = "acct-00000000000000000002-1".into();
+    unlimited.label = Some("Unlimited Seat".into());
+    unlimited.active = false;
+    unlimited.rate_limits.credits = Some(codex_login::AccountCreditsSnapshot {
+        has_credits: false,
+        unlimited: true,
+        balance: None,
+    });
+    let mut capped = data.accounts[0].clone();
+    capped.profile_id = "acct-00000000000000000003-1".into();
+    capped.label = Some("Capped Seat".into());
+    capped.active = false;
+    capped.rate_limits.spend_control_reached = Some(true);
+    data.accounts.extend([unlimited, capped]);
+
+    let table = render(
+        &data,
+        AccountView::Pool,
+        AccountOutputOptions {
+            details: true,
+            ..options(AccountOutputFormat::Table)
+        },
+        /*columns*/ 160,
+    );
+    assert!(table.contains("overage credits: on"), "{table}");
+    assert!(table.contains("CREDITS"), "{table}");
+    assert!(table.contains("15 cr"), "{table}");
+    assert!(table.contains("unlimited"), "{table}");
+    assert!(table.contains("limit reached"), "{table}");
+    assert!(table.contains("Paid credits: 15 credits"), "{table}");
+    assert!(table.contains("Paid credits: unlimited"), "{table}");
+    assert!(table.contains("Paid credits: limit reached"), "{table}");
+
+    let narrow = render(
+        &data,
+        AccountView::List,
+        options(AccountOutputFormat::Table),
+        /*columns*/ 45,
+    );
+    assert!(narrow.contains("Paid credits: 15 cr"), "{narrow}");
+    assert!(narrow.contains("Paid credits: unlimited"), "{narrow}");
+    assert!(narrow.contains("Paid credits: limit reached"), "{narrow}");
 }
