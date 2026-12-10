@@ -148,6 +148,7 @@ resume_after_reset = true
 max_reset_wait_minutes = 360
 auto_reset_credits = "never" # or "when_pool_exhausted"
 auto_reset_credit_min_wait_minutes = 60
+use_overage_credits = true
 ```
 
 | Setting                              | Meaning                                                                                                                      |
@@ -159,6 +160,7 @@ auto_reset_credit_min_wait_minutes = 60
 | `max_reset_wait_minutes`             | Cumulative waiting allowance for one turn across retries and sampling steps, capped at 1440 minutes; `0` disables waiting.   |
 | `auto_reset_credits`                 | `never` saves credits; `when_pool_exhausted` enables the rule described above.                                               |
 | `auto_reset_credit_min_wait_minutes` | Skip automatic redemption when a natural reset is within this many minutes.                                                  |
+| `use_overage_credits`                | Use paid account credits (Extra Usage) only after all free subscription windows exhaust; return automatically on recovery.   |
 
 Each setting also has a CLI setter:
 
@@ -172,6 +174,7 @@ codex account config set-resume-after-reset true
 codex account config set-max-reset-wait-minutes 360
 codex account config set-auto-reset-credits never
 codex account config set-auto-reset-credit-min-wait-minutes 60
+codex account config set-use-overage-credits true
 ```
 
 These are independent examples. Check `config show` after a change: higher-priority configuration or launch overrides can change the effective value. Warmup cadence setters accept 5–1440 minutes; wait setters accept 0–1440.
@@ -204,6 +207,7 @@ In a supported ChatGPT iOS or Android remote client:
 /account resume on
 /account wait 360
 /account reset-credits never
+/account overage-credits on
 ```
 
 The list shows and refreshes four accounts per page; copy its `@selector` for an unambiguous detail or selection command. Cooling accounts offer `retry` to probe quota; disabled or expired logins require action on the host. `cached` means the displayed observation was not refreshed recently, and a reset being due does not prove recovery. Detail queries refresh only the selected account. `/account` and `/status pool` are handled locally by the host and do not send an inference request or enter the model's conversation history. The app may intercept plain `/status` to open its native panel. Queries can still make quota metadata requests. During an active turn, use the app's Status panel or wait for the turn to finish before issuing these chat commands.

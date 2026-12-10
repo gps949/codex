@@ -1503,8 +1503,8 @@ fn account_blocked_from_overage_credits(
     now: &DateTime<Utc>,
 ) -> bool {
     !use_overage_credits
-        && has_fresh_exhausted_window(&account.rate_limits, now)
         && account.rate_limits.has_usable_credits()
+        && account.rate_limits.has_unreset_exhausted_window(now)
 }
 
 fn account_selection_tier(
@@ -1512,12 +1512,13 @@ fn account_selection_tier(
     use_overage_credits: bool,
     now: &DateTime<Utc>,
 ) -> AccountSelectionTier {
-    if has_fresh_exhausted_window(&account.rate_limits, now) {
-        if use_overage_credits && account.rate_limits.has_usable_credits() {
-            AccountSelectionTier::OverageCredits
-        } else {
-            AccountSelectionTier::ExhaustedWindow
-        }
+    if use_overage_credits
+        && account.rate_limits.has_usable_credits()
+        && account.rate_limits.has_unreset_exhausted_window(now)
+    {
+        AccountSelectionTier::OverageCredits
+    } else if has_fresh_exhausted_window(&account.rate_limits, now) {
+        AccountSelectionTier::ExhaustedWindow
     } else if account.preemptive_rotation_until.is_some() {
         AccountSelectionTier::PreemptivelyParked
     } else {
@@ -3589,5 +3590,127 @@ mod tests {
             .find(|s| s.profile.id == with_credits.id)
             .expect("snapshot");
         assert!(!exhausted_snapshot.rate_limits.has_usable_credits());
+    }
+
+    #[test]
+    fn unreset_overage_window_remains_blocked_and_deprioritized_beyond_thirty_minutes() {
+        let pool = AccountPool::new();
+        let credits_seat = AccountProfile::new(
+            AccountProfileId::new("acct-credits-stale").unwrap(),
+            "acct-credits-stale".into(),
+            /*priority*/ 0,
+            Some("Credits Seat".into()),
+        );
+        let free_seat = AccountProfile::new(
+            AccountProfileId::new("acct-free-seat").unwrap(),
+            "acct-free-seat".into(),
+            /*priority*/ 1,
+            Some("Free Seat".into()),
+        );
+        for profile in [&credits_seat, &free_seat] {
+            pool.register(
+                profile.clone(),
+                AuthManager::from_auth_for_testing(
+                    crate::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+                ),
+            )
+            .expect("register");
+        }
+        let now = Utc::now();
+        let stale_observed = now - Duration::minutes(45);
+        let future_reset = now + Duration::hours(4);
+        pool.update_rate_limits(
+            &credits_seat.id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 100.0,
+                    resets_at: Some(future_reset),
+                    window_minutes: Some(300),
+                }),
+                secondary: None,
+                observed_at: Some(stale_observed),
+                window_observed_at: None,
+                credits: Some(AccountCreditsSnapshot {
+                    has_credits: true,
+                    unlimited: false,
+                    balance: Some("20.00".into()),
+                }),
+                spend_control_reached: Some(false),
+            },
+        )
+        .expect("update credits seat");
+        pool.update_rate_limits(
+            &free_seat.id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 30.0,
+                    resets_at: Some(future_reset),
+                    window_minutes: Some(300),
+                }),
+                secondary: None,
+                observed_at: Some(now),
+                window_observed_at: None,
+                credits: None,
+                spend_control_reached: None,
+            },
+        )
+        .expect("update free seat");
+
+        // Even 45 minutes after the 100% observation, the higher-priority credits seat must not
+        // cut ahead of a free-quota seat while its backend reset is still in the future.
+        let lease = pool.lease().expect("prefer free seat");
+        assert_eq!(lease.profile().id, free_seat.id);
+
+        // Once the free seat exhausts, disabling `use_overage_credits` must STILL block the
+        // credits seat beyond 30 minutes rather than leaking paid credit spend.
+        pool.mark_exhausted(&lease, Some(future_reset))
+            .expect("exhaust free seat");
+        pool.set_use_overage_credits(false);
+        assert_eq!(
+            pool.lease().err(),
+            Some(AccountPoolError::NoEligibleAccount)
+        );
+
+        // Once the backend reset timestamp elapses, the window is no longer unreset and the seat
+        // naturally recovers without manual intervention.
+        let recovered_pool = AccountPool::new();
+        recovered_pool
+            .register(
+                credits_seat.clone(),
+                AuthManager::from_auth_for_testing(
+                    crate::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+                ),
+            )
+            .expect("register");
+        recovered_pool.set_use_overage_credits(false);
+        recovered_pool
+            .update_rate_limits(
+                &credits_seat.id,
+                AccountRateLimits {
+                    primary: Some(AccountRateLimitWindow {
+                        used_percent: 100.0,
+                        resets_at: Some(now - Duration::seconds(1)),
+                        window_minutes: Some(300),
+                    }),
+                    secondary: None,
+                    observed_at: Some(stale_observed),
+                    window_observed_at: None,
+                    credits: Some(AccountCreditsSnapshot {
+                        has_credits: true,
+                        unlimited: false,
+                        balance: Some("20.00".into()),
+                    }),
+                    spend_control_reached: Some(false),
+                },
+            )
+            .expect("update elapsed reset");
+        assert_eq!(
+            recovered_pool
+                .lease()
+                .expect("recovered after reset")
+                .profile()
+                .id,
+            credits_seat.id
+        );
     }
 }

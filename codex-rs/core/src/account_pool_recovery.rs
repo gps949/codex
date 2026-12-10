@@ -115,14 +115,10 @@ pub(crate) async fn wait_for_recovery(
     if execution_auth.active_lease().is_some() {
         return true;
     }
-    if execution_auth.account_pool().is_none_or(|pool| {
-        !pool.snapshots().iter().any(|snapshot| {
-            matches!(
-                snapshot.availability,
-                codex_login::AccountAvailability::Exhausted { .. }
-            )
-        })
-    }) {
+    if execution_auth
+        .account_pool()
+        .is_none_or(|pool| !has_recoverable_cooldown(&pool, Utc::now()))
+    {
         return false;
     }
     let waiting = budget.begin_wait();
@@ -141,15 +137,9 @@ pub(crate) async fn wait_for_recovery(
             return true;
         }
         if codex_login::AccountPoolRuntime::is_home_suspended(&config.codex_home)
-            || execution_auth.account_pool().is_none_or(|pool| {
-                !pool.snapshots().iter().any(|snapshot| {
-                    !snapshot.profile.disabled
-                        && matches!(
-                            snapshot.availability,
-                            codex_login::AccountAvailability::Exhausted { .. }
-                        )
-                })
-            })
+            || execution_auth
+                .account_pool()
+                .is_none_or(|pool| !has_recoverable_cooldown(&pool, Utc::now()))
         {
             return false;
         }
@@ -201,6 +191,23 @@ pub(crate) async fn wait_for_recovery(
             }
         }
     }
+}
+
+fn has_recoverable_cooldown(pool: &codex_login::AccountPool, now: chrono::DateTime<Utc>) -> bool {
+    let use_overage_credits = pool.use_overage_credits();
+    pool.snapshots().iter().any(|snapshot| {
+        !snapshot.profile.disabled
+            && (matches!(
+                snapshot.availability,
+                codex_login::AccountAvailability::Exhausted { .. }
+            ) || (!use_overage_credits
+                && matches!(
+                    snapshot.availability,
+                    codex_login::AccountAvailability::Available
+                )
+                && snapshot.rate_limits.has_usable_credits()
+                && snapshot.rate_limits.has_unreset_exhausted_window(&now)))
+    })
 }
 
 fn next_future_exhausted_reset(

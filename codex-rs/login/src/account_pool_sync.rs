@@ -224,6 +224,13 @@ impl AccountPool {
                     result.exhausted_until = failure.exhausted_until;
                     result.backend_resets_at = failure.backend_resets_at;
                     result.preemptive_rotation_until = failure.preemptive_rotation_until;
+                    // An authoritative refusal clears optimistic paid credits; do not resurrect
+                    // stale on-disk credits from before the refusal during sync/save_pool.
+                    if !failure.rate_limits.has_usable_credits()
+                        && result.rate_limits.observed_at <= failure.quota_failure_at
+                    {
+                        result.rate_limits.clear_usable_credits();
+                    }
                 }
             }
             if let Some(observation) = result.window_warmup.as_mut() {

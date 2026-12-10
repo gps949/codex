@@ -305,3 +305,55 @@ fn failed_immediate_save_keeps_local_failover_pending_for_the_next_sync() {
         );
     }
 }
+
+#[test]
+fn save_pool_does_not_resurrect_cleared_overage_credits_after_exhaustion() {
+    let fixture = Fixture::new();
+    let observed_at = Utc::now() - Duration::minutes(1);
+    fixture
+        .pool
+        .update_rate_limits(
+            &fixture.first,
+            AccountRateLimits {
+                primary: Some(crate::AccountRateLimitWindow {
+                    used_percent: 100.0,
+                    resets_at: Some(fixture.reset),
+                    window_minutes: Some(300),
+                }),
+                secondary: None,
+                observed_at: Some(observed_at),
+                window_observed_at: None,
+                credits: Some(crate::AccountCreditsSnapshot {
+                    has_credits: true,
+                    unlimited: false,
+                    balance: Some("10.00".into()),
+                }),
+                spend_control_reached: Some(false),
+            },
+        )
+        .unwrap();
+    fixture.store.save_pool(&fixture.pool).unwrap();
+
+    let lease = fixture.pool.activate(&fixture.first).unwrap();
+    fixture
+        .pool
+        .mark_exhausted(&lease, Some(fixture.reset))
+        .unwrap();
+    fixture.store.save_pool(&fixture.pool).unwrap();
+
+    let in_memory = fixture
+        .pool
+        .snapshots()
+        .into_iter()
+        .find(|snapshot| snapshot.profile.id == fixture.first)
+        .expect("in-memory snapshot");
+    assert!(!in_memory.rate_limits.has_usable_credits());
+
+    let saved = fixture.store.load().unwrap();
+    let persisted = saved
+        .profiles
+        .iter()
+        .find(|profile| profile.profile_id == fixture.first)
+        .expect("persisted profile");
+    assert!(!persisted.rate_limits.has_usable_credits());
+}

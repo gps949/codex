@@ -148,17 +148,19 @@ resume_after_reset = true
 max_reset_wait_minutes = 360
 auto_reset_credits = "never" # or "when_pool_exhausted"
 auto_reset_credit_min_wait_minutes = 60
+use_overage_credits = true
 ```
 
-| 设置                                 | 含义                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------- |
-| `return_to_preferred`                | 优先账号冷却结束后返回该账号。设为 `false` 可继续使用当前仍然可用的账号。 |
-| `preemptive_switch_percent`          | 提前切换阈值。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。       |
-| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                              |
-| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                    |
-| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。    |
-| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。      |
-| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                  |
+| 设置                                 | 含义                                                                                      |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `return_to_preferred`                | 优先账号冷却结束后返回该账号。设为 `false` 可继续使用当前仍然可用的账号。                 |
+| `preemptive_switch_percent`          | 提前切换阈值。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。                       |
+| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                                              |
+| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                                    |
+| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。                    |
+| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。                      |
+| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                                  |
+| `use_overage_credits`                | 仅当所有免费订阅窗口均耗尽后使用账号付费余额（Extra Usage）兜底，免费额度恢复后自动切回。 |
 
 每项设置都可以用 CLI 命令调整：
 
@@ -172,6 +174,7 @@ codex account config set-resume-after-reset true
 codex account config set-max-reset-wait-minutes 360
 codex account config set-auto-reset-credits never
 codex account config set-auto-reset-credit-min-wait-minutes 60
+codex account config set-use-overage-credits true
 ```
 
 这些是互相独立的示例。更改后通过 `config show` 核对实际生效值，更高优先级的配置或启动覆盖项可能影响结果。CLI 预热间隔允许 5–1440 分钟，等待时间允许 0–1440 分钟。
@@ -204,6 +207,7 @@ codex remote-control start
 /account resume on
 /account wait 360
 /account reset-credits never
+/account overage-credits on
 ```
 
 列表每页显示并刷新四个账号。复制列表给出的 `@selector` 可以准确查看或选择账号；冷却账号提供 `retry` 以重新探测额度，停用或登录过期的账号需要先在主机处理。`cached` 表示最近没有刷新该观测，重置时间已到也不代表服务端确认恢复。单账号详情只刷新该账号。`/account` 与 `/status pool` 在主机本地处理，不发送模型推理请求，也不进入模型对话历史；直接输入 `/status` 可能被 App 拦截并打开原生弹框。查询仍然可能发送额度元数据请求。任务运行期间，请使用应用的 Status 面板，或等当前任务结束后再输入这些聊天命令。

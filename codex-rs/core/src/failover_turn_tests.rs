@@ -144,6 +144,7 @@ fn active_pool_rate_limit_snapshot_and_notice_preserve_overage_credits() {
     )
     .unwrap();
     let now = Utc::now();
+    let stale_observed = now - chrono::Duration::minutes(45);
     let reset = now + chrono::Duration::hours(3);
     pool.update_rate_limits(
         &id,
@@ -154,7 +155,7 @@ fn active_pool_rate_limit_snapshot_and_notice_preserve_overage_credits() {
                 window_minutes: Some(300),
             }),
             secondary: None,
-            observed_at: Some(now),
+            observed_at: Some(stale_observed),
             window_observed_at: None,
             credits: Some(codex_login::AccountCreditsSnapshot {
                 has_credits: true,
@@ -177,7 +178,19 @@ fn active_pool_rate_limit_snapshot_and_notice_preserve_overage_credits() {
         })
     );
     assert_eq!(snapshot.spend_control_reached, Some(false));
+    let notice = overage_credits_notice_in_pool(&pool).expect("overage notice beyond 30m");
+    assert!(notice.contains("balance: 18.50"), "{notice}");
 
     pool.set_use_overage_credits(false);
+    assert_eq!(overage_credits_notice_in_pool(&pool), None);
     assert_eq!(earliest_exhausted_reset_in_pool(&pool), Some(reset));
+    let exhausted = pool_exhausted_message_in_pool(Some(&pool));
+    assert!(
+        exhausted.contains("codex account config set-use-overage-credits true"),
+        "{exhausted}"
+    );
+    assert!(
+        exhausted.contains("/account overage-credits on"),
+        "{exhausted}"
+    );
 }

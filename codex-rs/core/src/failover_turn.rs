@@ -307,6 +307,10 @@ pub(crate) fn pool_reset_credit_rescue_message(
 
 pub(crate) fn overage_credits_notice(execution_auth: &ExecutionAuth) -> Option<String> {
     let pool = execution_auth.account_pool()?;
+    overage_credits_notice_in_pool(&pool)
+}
+
+pub(crate) fn overage_credits_notice_in_pool(pool: &codex_login::AccountPool) -> Option<String> {
     if !pool.use_overage_credits() {
         return None;
     }
@@ -316,27 +320,9 @@ pub(crate) fn overage_credits_notice(execution_auth: &ExecutionAuth) -> Option<S
         .into_iter()
         .find(|snapshot| snapshot.profile.id == account_lease.profile().id)?;
     let now = Utc::now();
-    let window_full = [
-        (
-            snapshot.rate_limits.primary.as_ref(),
-            snapshot.rate_limits.primary_observed_at(),
-        ),
-        (
-            snapshot.rate_limits.secondary.as_ref(),
-            snapshot.rate_limits.secondary_observed_at(),
-        ),
-    ]
-    .into_iter()
-    .any(|(window, observed_at)| {
-        observed_at.is_some_and(|observed| {
-            observed <= now && now - observed < chrono::Duration::minutes(30)
-        }) && window.is_some_and(|window| {
-            window.used_percent.is_finite()
-                && window.used_percent >= 100.0
-                && window.resets_at.is_none_or(|reset| reset > now)
-        })
-    });
-    if !window_full || !snapshot.rate_limits.has_usable_credits() {
+    if !snapshot.rate_limits.has_unreset_exhausted_window(&now)
+        || !snapshot.rate_limits.has_usable_credits()
+    {
         return None;
     }
     let label = account_lease.notice_label();
@@ -423,8 +409,12 @@ pub(crate) async fn sync_session_rate_limits_with_active_account(
 
 /// Builds the user-facing message shown when every configured account is unavailable.
 pub(crate) fn pool_exhausted_message(execution_auth: &ExecutionAuth) -> String {
-    let overage_hint = execution_auth
-        .account_pool()
+    let pool = execution_auth.account_pool();
+    pool_exhausted_message_in_pool(pool.as_deref())
+}
+
+pub(crate) fn pool_exhausted_message_in_pool(pool: Option<&codex_login::AccountPool>) -> String {
+    let overage_hint = pool
         .filter(|pool| {
             !pool.use_overage_credits()
                 && pool.snapshots().iter().any(|snapshot| {
@@ -432,10 +422,10 @@ pub(crate) fn pool_exhausted_message(execution_auth: &ExecutionAuth) -> String {
                 })
         })
         .map(|_| {
-            " At least one account has paid overage credits available; enable them with `codex account config set use_overage_credits true` or `/account overage-credits on`."
+            " At least one account has paid overage credits available; enable them with `codex account config set-use-overage-credits true` or `/account overage-credits on`."
         })
         .unwrap_or("");
-    match earliest_exhausted_reset(execution_auth) {
+    match pool.and_then(earliest_exhausted_reset_in_pool) {
         Some(resets_at) => format!(
             "No configured Codex account is currently available. The earliest quota cooldown ends at {}. If a plan has earned rate-limit reset credits, redeeming one (for example from /status in the TUI or the app) unblocks that account immediately.{overage_hint}",
             resets_at.format("%Y-%m-%d %H:%M UTC")

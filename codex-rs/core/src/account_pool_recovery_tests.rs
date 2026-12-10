@@ -85,3 +85,50 @@ async fn overlapping_waits_cannot_reserve_the_same_allowance() {
 
     assert_eq!(budget.remaining(), Duration::from_secs(7));
 }
+
+#[test]
+fn recoverable_cooldown_includes_overage_credit_blocked_seats_when_disabled() {
+    let pool = codex_login::AccountPool::new();
+    let id = codex_login::AccountProfileId::new("acct-credits").unwrap();
+    pool.register(
+        codex_login::AccountProfile::new(
+            id.clone(),
+            "acct-credits".into(),
+            /*priority*/ 0,
+            None,
+        ),
+        codex_login::AuthManager::from_auth_for_testing(
+            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        ),
+    )
+    .unwrap();
+    let now = chrono::Utc::now();
+    pool.update_rate_limits(
+        &id,
+        codex_login::AccountRateLimits {
+            primary: Some(codex_login::AccountRateLimitWindow {
+                used_percent: 100.0,
+                resets_at: Some(now + chrono::Duration::minutes(15)),
+                window_minutes: Some(300),
+            }),
+            secondary: None,
+            observed_at: Some(now - chrono::Duration::minutes(40)),
+            window_observed_at: None,
+            credits: Some(codex_login::AccountCreditsSnapshot {
+                has_credits: true,
+                unlimited: false,
+                balance: Some("10.00".into()),
+            }),
+            spend_control_reached: Some(false),
+        },
+    )
+    .unwrap();
+
+    // When paid overage credits are allowed, the seat is immediately leasable (not cooling down).
+    assert!(!super::has_recoverable_cooldown(&pool, now));
+
+    // When disabled, the seat is blocked until its window resets and should participate in
+    // `wait_for_recovery` rather than aborting the wait loop immediately.
+    pool.set_use_overage_credits(false);
+    assert!(super::has_recoverable_cooldown(&pool, now));
+}

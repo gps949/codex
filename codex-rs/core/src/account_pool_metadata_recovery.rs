@@ -265,8 +265,7 @@ async fn probe_pass(
                         if cancellation.is_cancelled() {
                             return None;
                         }
-                        let allow_overage_credits =
-                            config.account_pool.effective_use_overage_credits();
+                        let allow_overage_credits = pool.use_overage_credits();
                         let codex_snapshot = {
                             let mut codex = observed
                                 .rate_limits
@@ -284,14 +283,13 @@ async fn probe_pass(
                         let ordinary_has_free_windows = observed.ordinary_usage_allowed
                             == Some(true)
                             && codex_snapshot.is_some_and(|snapshot| {
-                                snapshot
-                                    .primary
-                                    .as_ref()
-                                    .is_some_and(|window| window.used_percent < 100.0)
-                                    && snapshot
-                                        .secondary
-                                        .as_ref()
-                                        .is_some_and(|window| window.used_percent < 100.0)
+                                snapshot.primary.as_ref().is_some_and(|window| {
+                                    window.used_percent.is_finite()
+                                        && (0.0..100.0).contains(&window.used_percent)
+                                }) && snapshot.secondary.as_ref().is_some_and(|window| {
+                                    window.used_percent.is_finite()
+                                        && (0.0..100.0).contains(&window.used_percent)
+                                })
                             });
                         if ordinary_has_free_windows
                             || (observed.ordinary_usage_allowed == Some(true)

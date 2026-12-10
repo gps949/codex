@@ -65,6 +65,32 @@ impl AccountRateLimits {
                 .is_some_and(AccountCreditsSnapshot::has_usable_credits)
     }
 
+    /// Whether any observed rate-limit window is still at `100%` and has not yet reached its
+    /// backend reset timestamp. Timed windows remain authoritative until `resets_at` passes;
+    /// untimed observations fall back to the 30-minute freshness bound.
+    pub fn has_unreset_exhausted_window(&self, now: &DateTime<Utc>) -> bool {
+        [
+            (self.primary.as_ref(), self.primary_observed_at()),
+            (self.secondary.as_ref(), self.secondary_observed_at()),
+        ]
+        .into_iter()
+        .any(|(window, observed_at)| {
+            let Some(window) = window else {
+                return false;
+            };
+            if !window.used_percent.is_finite() || window.used_percent < 100.0 {
+                return false;
+            }
+            let Some(observed) = observed_at.filter(|observed| *observed <= *now) else {
+                return false;
+            };
+            match window.resets_at {
+                Some(reset) => reset > *now,
+                None => *now - observed < chrono::Duration::minutes(30),
+            }
+        })
+    }
+
     pub(crate) fn clear_usable_credits(&mut self) {
         if let Some(credits) = self.credits.as_mut() {
             credits.has_credits = false;
