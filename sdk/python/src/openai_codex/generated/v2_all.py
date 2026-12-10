@@ -103,42 +103,6 @@ class AccountPoolRateLimitWindow(BaseModel):
     used_percent: Annotated[float, Field(alias="usedPercent")]
 
 
-class AccountPoolRateLimits(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    credits: Annotated[
-        CreditsSnapshot | None,
-        Field(
-            description="Paid overage credit balance observed on this account, if reported by the backend."
-        ),
-    ] = None
-    observed_at: Annotated[int | None, Field(alias="observedAt")] = None
-    primary: AccountPoolRateLimitWindow | None = None
-    primary_observed_at: Annotated[
-        int | None,
-        Field(
-            alias="primaryObservedAt",
-            description="Time of accepted primary evidence; null stays unknown rather than borrowing the watermark.",
-        ),
-    ] = None
-    secondary: AccountPoolRateLimitWindow | None = None
-    secondary_observed_at: Annotated[
-        int | None,
-        Field(
-            alias="secondaryObservedAt",
-            description="Time of accepted secondary evidence; omitted windows keep their previous time.",
-        ),
-    ] = None
-    spend_control_reached: Annotated[
-        bool | None,
-        Field(
-            alias="spendControlReached",
-            description="Backend-reported spend-control block state for paid overage usage.",
-        ),
-    ] = None
-
-
 class AccountPoolWarmupDebugAccount(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -229,6 +193,14 @@ class AccountTokenUsageSummary(BaseModel):
 class AccountUpdateReason(Enum):
     workspace_routing_ready = "workspaceRoutingReady"
     unknown = "unknown"
+
+
+class AccountVoiceOption(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    name: str
+    voice: str
 
 
 class ActivePermissionProfile(BaseModel):
@@ -392,14 +364,6 @@ class AppToolApproval(Enum):
     prompt = "prompt"
     writes = "writes"
     approve = "approve"
-
-
-class AppToolConfig(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    approval_mode: AppToolApproval | None = None
-    enabled: bool | None = None
 
 
 class AppToolSummary(BaseModel):
@@ -711,6 +675,9 @@ class CodexErrorInfoValue(str, Enum):
     context_window_exceeded = "contextWindowExceeded"
     session_budget_exceeded = "sessionBudgetExceeded"
     usage_limit_exceeded = "usageLimitExceeded"
+    api_key_spend_limit_exceeded = "apiKeySpendLimitExceeded"
+    project_spend_limit_exceeded = "projectSpendLimitExceeded"
+    organization_spend_limit_exceeded = "organizationSpendLimitExceeded"
     rate_limit_exceeded = "rateLimitExceeded"
     flex_unavailable = "flexUnavailable"
     server_overloaded = "serverOverloaded"
@@ -1168,6 +1135,11 @@ class ConfigReadParams(BaseModel):
     include_layers: Annotated[bool | None, Field(alias="includeLayers")] = None
 
 
+class ConfiguredHookFailurePolicy(Enum):
+    continue_ = "continue"
+    block = "block"
+
+
 class CommandConfiguredHookHandler(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1183,6 +1155,7 @@ class CommandConfiguredHookHandler(BaseModel):
     async_: Annotated[bool, Field(alias="async")]
     command: str
     command_windows: Annotated[str | None, Field(alias="commandWindows")] = None
+    on_failure: Annotated[ConfiguredHookFailurePolicy | None, Field(alias="onFailure")] = None
     status_message: Annotated[str | None, Field(alias="statusMessage")] = None
     timeout_sec: Annotated[int | None, Field(alias="timeoutSec", ge=0)] = None
     type: Annotated[Literal["command"], Field(title="CommandConfiguredHookHandlerType")]
@@ -1192,7 +1165,16 @@ class McpToolConfiguredHookHandler(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    additional_context_limit: Annotated[
+        int | None,
+        Field(
+            alias="additionalContextLimit",
+            description="Approximate token threshold for spilling plaintext `additionalContext` to disk. Defaults to 2,500. For MCP hooks, `0` and values above 10,000 trigger a warning and use 10,000. Command hooks can disable spilling with `0` or set a higher threshold. The MCP ceiling mirrors the current default tool-output budget and may change in the future. Encrypted hook output has a separate byte limit.",
+            ge=0,
+        ),
+    ] = None
     input: dict[str, Any]
+    on_failure: Annotated[ConfiguredHookFailurePolicy | None, Field(alias="onFailure")] = None
     server: str
     status_message: Annotated[str | None, Field(alias="statusMessage")] = None
     timeout_sec: Annotated[int | None, Field(alias="timeoutSec", ge=0)] = None
@@ -1351,10 +1333,62 @@ class CreditsSnapshot(BaseModel):
     unlimited: bool
 
 
+class AccountPoolRateLimits(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    credits: Annotated[
+        CreditsSnapshot | None,
+        Field(
+            description="Paid overage credit balance observed on this account, if reported by the backend."
+        ),
+    ] = None
+    observed_at: Annotated[int | None, Field(alias="observedAt")] = None
+    primary: AccountPoolRateLimitWindow | None = None
+    primary_observed_at: Annotated[
+        int | None,
+        Field(
+            alias="primaryObservedAt",
+            description="Time of accepted primary evidence; null stays unknown rather than borrowing the watermark.",
+        ),
+    ] = None
+    secondary: AccountPoolRateLimitWindow | None = None
+    secondary_observed_at: Annotated[
+        int | None,
+        Field(
+            alias="secondaryObservedAt",
+            description="Time of accepted secondary evidence; omitted windows keep their previous time.",
+        ),
+    ] = None
+    spend_control_reached: Annotated[
+        bool | None,
+        Field(
+            alias="spendControlReached",
+            description="Backend-reported spend-control block state for paid overage usage.",
+        ),
+    ] = None
+
+
 class CyberAccessProgram(Enum):
     standard = "standard"
     daybreak_blue = "daybreakBlue"
     daybreak_red = "daybreakRed"
+
+
+class DaybreakAvailability(str, Enum):
+    available = "available"
+    enrollment_required = "enrollmentRequired"
+    unavailable_for_model = "unavailableForModel"
+    default = "default"
+
+    @classmethod
+    def _missing_(cls, value: object) -> DaybreakAvailability | None:
+        if not isinstance(value, str) or not value:
+            return None
+        member = str.__new__(cls, value)
+        member._name_ = value
+        member._value_ = value
+        return member
 
 
 class DeprecationNoticeNotification(BaseModel):
@@ -1798,6 +1832,14 @@ class FsGetMetadataResponse(BaseModel):
             description="File modification time in Unix milliseconds when available, otherwise `0`.",
         ),
     ]
+    size_bytes: Annotated[
+        int | None,
+        Field(
+            alias="sizeBytes",
+            description="Size in bytes if the path resolves to a regular file, otherwise null. Older servers omit this field.",
+            ge=0,
+        ),
+    ] = None
 
 
 class FsReadDirectoryEntry(BaseModel):
@@ -2052,23 +2094,6 @@ class GatewayOAuthCancelResponse(BaseModel):
     )
 
 
-class GatewayOAuthLoginParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    device_auth: Annotated[
-        bool | None,
-        Field(
-            alias="deviceAuth",
-            description="Select device authorization when the server advertises support for it.",
-        ),
-    ] = None
-    model_provider: Annotated[
-        str | None,
-        Field(alias="modelProvider", description="Defaults to the current provider when omitted."),
-    ] = None
-
-
 class GatewayOAuthPrompt(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -2093,6 +2118,22 @@ class GatewayOAuthStatus(Enum):
     started = "started"
     succeeded = "succeeded"
     failed = "failed"
+
+
+class ConfigServerGatewayOAuthTarget(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    kind: Literal["configServer"]
+
+
+class GatewayOAuthTarget(RootModel[ConfigServerGatewayOAuthTarget]):
+    root: Annotated[
+        ConfigServerGatewayOAuthTarget,
+        Field(
+            description="An explicit service to authorize instead of the selected model provider."
+        ),
+    ]
 
 
 class GcpProviderId(RootModel[Literal["gcp"]]):
@@ -2128,6 +2169,13 @@ class GetAccountRateLimitsParams(BaseModel):
         Field(
             alias="supportsLunaReserve",
             description="The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
+        ),
+    ] = None
+    thread_id: Annotated[
+        str | None,
+        Field(
+            alias="threadId",
+            description="Use the loaded thread's provider for this account-wide read. Omit for the default provider.",
         ),
     ] = None
 
@@ -2560,6 +2608,10 @@ class AmazonBedrockLoginAccountParams(BaseModel):
         populate_by_name=True,
     )
     api_key: Annotated[str, Field(alias="apiKey")]
+    provider_id: Annotated[
+        BedrockProviderId | None,
+        Field(alias="providerId", description="Defaults to Amazon Bedrock Mantle when omitted."),
+    ] = None
     region: str
     type: Annotated[
         Literal["amazonBedrock"], Field(title="AmazonBedrockv2::LoginAccountParamsType")
@@ -2571,6 +2623,10 @@ class AmazonBedrockAccessKeysLoginAccountParams(BaseModel):
         populate_by_name=True,
     )
     access_key_id: Annotated[str, Field(alias="accessKeyId")]
+    provider_id: Annotated[
+        BedrockProviderId | None,
+        Field(alias="providerId", description="Defaults to Amazon Bedrock Mantle when omitted."),
+    ] = None
     region: str
     secret_access_key: Annotated[str, Field(alias="secretAccessKey")]
     session_token: Annotated[str | None, Field(alias="sessionToken")] = None
@@ -2946,6 +3002,14 @@ class McpServerStatusUpdatedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    duration_ms: Annotated[
+        int | None,
+        Field(
+            alias="durationMs",
+            description="Elapsed startup time for a measured attempt. Older servers omit this field.",
+            ge=0,
+        ),
+    ] = None
     environment_id: Annotated[
         str | None,
         Field(
@@ -3071,6 +3135,13 @@ class ModelAccessPrograms(BaseModel):
         populate_by_name=True,
     )
     cyber: Annotated[list[CyberAccessProgram], Field(description="Accepted explicit selections.")]
+    daybreak_availability: Annotated[
+        DaybreakAvailability | None,
+        Field(
+            alias="daybreakAvailability",
+            description="Server-resolved Daybreak availability for this caller and model.",
+        ),
+    ] = "default"
 
 
 class ModelAvailabilityNux(BaseModel):
@@ -3376,10 +3447,6 @@ class NetworkUnixSocketPermission(Enum):
 class NonSteerableTurnKind(Enum):
     review = "review"
     compact = "compact"
-
-
-class NullableGatewayOAuthLoginParams(RootModel[GatewayOAuthLoginParams | None]):
-    root: Annotated[GatewayOAuthLoginParams | None, Field(title="Nullable_GatewayOAuthLoginParams")]
 
 
 class NullableGatewayOAuthReadParams(RootModel[GatewayOAuthReadParams | None]):
@@ -4046,6 +4113,15 @@ class ProjectRoot(BaseModel):
 class ProjectSortKey(Enum):
     position = "position"
     recency_at = "recencyAt"
+
+
+class PromptWellbeingResult(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    input_item_id: Annotated[str, Field(alias="inputItemId")]
+    labels: list[str]
+    scores: dict[str, float]
 
 
 class OpenaiProviderSettings(BaseModel):
@@ -5500,14 +5576,18 @@ class SortDirection(Enum):
     desc = "desc"
 
 
-class SpendControlLimitSnapshot(BaseModel):
+class SpendControlUnit(Enum):
+    credit = "credit"
+    usd = "usd"
+
+
+class StartupGatewayOAuthChangedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    limit: str
-    remaining_percent: Annotated[int, Field(alias="remainingPercent")]
-    resets_at: Annotated[int, Field(alias="resetsAt")]
-    used: str
+    auth_url: Annotated[str, Field(alias="authUrl")]
+    status: GatewayOAuthStatus
+    target: GatewayOAuthTarget
 
 
 class StrictReviewRequiredNotification(BaseModel):
@@ -6147,6 +6227,13 @@ class FileIdThreadItem(BaseModel):
         ),
     ] = None
     id: str
+    image_metadata: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="imageMetadata",
+            description="Per-image metadata selected by the backend for the receiving surface.",
+        ),
+    ] = None
     input_images: Annotated[
         list[ImageGenerationInputImage] | None,
         Field(
@@ -6189,6 +6276,13 @@ class ResultThreadItem(BaseModel):
         ),
     ] = None
     id: str
+    image_metadata: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="imageMetadata",
+            description="Per-image metadata selected by the backend for the receiving surface.",
+        ),
+    ] = None
     input_images: Annotated[
         list[ImageGenerationInputImage] | None,
         Field(
@@ -6665,27 +6759,6 @@ class TurnInputAcceptedThreadRealtimeItem(BaseModel):
     ]
 
 
-class SessionEndInputSavedThreadRealtimeItem(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: str
-    observed_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="observedAtMs",
-            description="Canonical observation time in Unix milliseconds for eligible voice calls.",
-        ),
-    ] = None
-    realtime_session_id: Annotated[str, Field(alias="realtimeSessionId")]
-    input: str
-    input_item_id: str
-    source_event_ids: list[str]
-    type: Annotated[
-        Literal["sessionEndInputSaved"], Field(title="SessionEndInputSavedThreadRealtimeItemType")
-    ]
-
-
 class ThreadRealtimeItemAddedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6722,6 +6795,11 @@ class ThreadRealtimeSdpNotification(BaseModel):
     )
     sdp: str
     thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadRealtimeSessionInputReason(Enum):
+    chunk = "chunk"
+    session_end = "sessionEnd"
 
 
 class ThreadRealtimeSessionOutcome(Enum):
@@ -6877,6 +6955,25 @@ class ThreadRevertedNotification(BaseModel):
         populate_by_name=True,
     )
     thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadSampleTextDeltaNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    delta: Annotated[
+        str,
+        Field(
+            description="Provisional text. The final RPC response determines whether the sample is usable."
+        ),
+    ]
+    request_id: Annotated[
+        RequestId,
+        Field(
+            alias="requestId",
+            description="The ID of the `thread/sample` request on this connection.",
+        ),
+    ]
 
 
 class ThreadSearchSortKey(Enum):
@@ -7505,11 +7602,6 @@ class WebSearchMode(Enum):
     live = "live"
 
 
-class WebSearchProvider(Enum):
-    standalone = "standalone"
-    search_mcp = "search_mcp"
-
-
 class WebSearchToolConfig(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -7750,6 +7842,15 @@ class AppTemplateSummary(BaseModel):
     name: str
     reason: AppTemplateUnavailableReason | None = None
     template_id: Annotated[str, Field(alias="templateId")]
+
+
+class AppToolConfig(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    approval_mode: AppToolApproval | None = None
+    approvals_reviewer: ApprovalsReviewer | None = None
+    enabled: bool | None = None
 
 
 class ApplicationNetworkRequirements(BaseModel):
@@ -8397,18 +8498,6 @@ class AccountGatewayOAuthReadRequest(BaseModel):
         Literal["account/gatewayOAuth/read"], Field(title="Account/gatewayOAuth/readRequestMethod")
     ]
     params: GatewayOAuthReadParams | None = None
-
-
-class AccountGatewayOAuthLoginRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[
-        Literal["account/gatewayOAuth/login"],
-        Field(title="Account/gatewayOAuth/loginRequestMethod"),
-    ]
-    params: GatewayOAuthLoginParams | None = None
 
 
 class AccountGatewayOAuthCancelRequest(BaseModel):
@@ -9336,6 +9425,29 @@ class GatewayOAuthChangedNotification(BaseModel):
     status: GatewayOAuthStatus
 
 
+class GatewayOAuthLoginParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    device_auth: Annotated[
+        bool | None,
+        Field(
+            alias="deviceAuth",
+            description="Select device authorization when the server advertises support for it.",
+        ),
+    ] = None
+    model_provider: Annotated[
+        str | None,
+        Field(alias="modelProvider", description="Defaults to the current provider when omitted."),
+    ] = None
+    target: Annotated[
+        GatewayOAuthTarget | None,
+        Field(
+            description="Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`."
+        ),
+    ] = None
+
+
 class GatewayOAuthLoginResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9436,7 +9548,7 @@ class HookMetadata1(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9473,7 +9585,7 @@ class HookMetadata2(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9510,7 +9622,7 @@ class PromptHookMetadata(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9545,7 +9657,7 @@ class AgentHookMetadata(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9636,6 +9748,13 @@ class ListMcpServerStatusParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    connector_id: Annotated[
+        str | None,
+        Field(
+            alias="connectorId",
+            description="Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+        ),
+    ] = None
     cursor: Annotated[
         str | None, Field(description="Opaque pagination cursor returned by a previous call.")
     ] = None
@@ -9975,6 +10094,10 @@ class NewThreadModelDefaults(BaseModel):
     service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
 
 
+class NullableGatewayOAuthLoginParams(RootModel[GatewayOAuthLoginParams | None]):
+    root: Annotated[GatewayOAuthLoginParams | None, Field(title="Nullable_GatewayOAuthLoginParams")]
+
+
 class OtlpHttp(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10202,38 +10325,6 @@ class RateLimitResetCreditsSummary(BaseModel):
         list[RateLimitResetCredit] | None,
         Field(
             description="Detail rows for available reset credits, when the backend provides them.\n\n`null` means only `availableCount` is known, while an empty array means details were fetched and no available credits were returned. The backend may cap this list, so its length can be less than `availableCount`."
-        ),
-    ] = None
-
-
-class RateLimitSnapshot(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    credits: CreditsSnapshot | None = None
-    individual_limit: Annotated[
-        SpendControlLimitSnapshot | None, Field(alias="individualLimit")
-    ] = None
-    limit_id: Annotated[str | None, Field(alias="limitId")] = None
-    limit_name: Annotated[str | None, Field(alias="limitName")] = None
-    normal_model_slug: Annotated[
-        str | None,
-        Field(
-            alias="normalModelSlug",
-            description="Normal model whose display name and reasoning options describe this quota alias.",
-        ),
-    ] = None
-    plan_type: Annotated[PlanType | None, Field(alias="planType")] = None
-    primary: RateLimitWindow | None = None
-    rate_limit_reached_type: Annotated[
-        RateLimitReachedType | None, Field(alias="rateLimitReachedType")
-    ] = None
-    secondary: RateLimitWindow | None = None
-    spend_control_reached: Annotated[
-        bool | None,
-        Field(
-            alias="spendControlReached",
-            description="Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
         ),
     ] = None
 
@@ -10571,6 +10662,23 @@ class ThreadProjectUpdatedServerNotification(BaseModel):
         Literal["thread/project/updated"], Field(title="Thread/project/updatedNotificationMethod")
     ]
     params: ThreadProjectUpdatedNotification
+
+
+class ThreadSampleTextDeltaServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/sample/textDelta"], Field(title="Thread/sample/textDeltaNotificationMethod")
+    ]
+    params: ThreadSampleTextDeltaNotification
 
 
 class HookStartedServerNotification(BaseModel):
@@ -10999,6 +11107,30 @@ class SkillsListResponse(BaseModel):
         populate_by_name=True,
     )
     data: list[SkillsListEntry]
+
+
+class SpendControlLimitSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    limit: Annotated[
+        str, Field(description='Decimal amount, or "unlimited" when the provider has no spend cap.')
+    ]
+    remaining_percent: Annotated[
+        int,
+        Field(
+            alias="remainingPercent",
+            description="For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.",
+        ),
+    ]
+    resets_at: Annotated[int, Field(alias="resetsAt")]
+    unit: Annotated[
+        SpendControlUnit | None,
+        Field(
+            description="Unit of `used` and any numeric `limit`. Older servers omit this for credits."
+        ),
+    ] = "credit"
+    used: str
 
 
 class ThreadSpawn(BaseModel):
@@ -11522,6 +11654,28 @@ class RealtimeSessionClosedThreadRealtimeItem(BaseModel):
     ]
 
 
+class SessionInputSavedThreadRealtimeItem(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: str
+    observed_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="observedAtMs",
+            description="Canonical observation time in Unix milliseconds for eligible voice calls.",
+        ),
+    ] = None
+    realtime_session_id: Annotated[str, Field(alias="realtimeSessionId")]
+    input: str
+    input_item_id: str
+    reason: ThreadRealtimeSessionInputReason
+    source_event_ids: list[str]
+    type: Annotated[
+        Literal["sessionInputSaved"], Field(title="SessionInputSavedThreadRealtimeItemType")
+    ]
+
+
 class ThreadRealtimeItem(
     RootModel[
         RealtimeSessionStartedThreadRealtimeItem
@@ -11530,7 +11684,7 @@ class ThreadRealtimeItem(
         | BemItemPromotedThreadRealtimeItem
         | RealtimeSessionClosedThreadRealtimeItem
         | TurnInputAcceptedThreadRealtimeItem
-        | SessionEndInputSavedThreadRealtimeItem
+        | SessionInputSavedThreadRealtimeItem
     ]
 ):
     root: Annotated[
@@ -11540,7 +11694,7 @@ class ThreadRealtimeItem(
         | BemItemPromotedThreadRealtimeItem
         | RealtimeSessionClosedThreadRealtimeItem
         | TurnInputAcceptedThreadRealtimeItem
-        | SessionEndInputSavedThreadRealtimeItem,
+        | SessionInputSavedThreadRealtimeItem,
         Field(
             description="EXPERIMENTAL - a thread-scoped realtime item in the canonical timeline."
         ),
@@ -11924,30 +12078,6 @@ class AccountPoolUpdatedNotification(BaseModel):
     active_profile_id: Annotated[str | None, Field(alias="activeProfileId")] = None
 
 
-class AccountRateLimitsUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    rate_limits: Annotated[RateLimitSnapshot, Field(alias="rateLimits")]
-
-
-class AccountSession(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    display_name: Annotated[str | None, Field(alias="displayName")] = None
-    email: str | None = None
-    image_url: Annotated[str | None, Field(alias="imageUrl")] = None
-    is_active: Annotated[bool, Field(alias="isActive")]
-    last_used_at: Annotated[int, Field(alias="lastUsedAt")]
-    selected_workspace_account_id: Annotated[
-        str | None, Field(alias="selectedWorkspaceAccountId")
-    ] = None
-    session_id: Annotated[str, Field(alias="sessionId")]
-    user_id: Annotated[str | None, Field(alias="userId")] = None
-    workspaces: list[AccountSessionWorkspace]
-
-
 class AccountUpdatedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11967,6 +12097,23 @@ class AccountUpdatedNotification(BaseModel):
             description="Set when initial routing discovery completes for the same authenticated owner."
         ),
     ] = None
+
+
+class AccountSession(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    display_name: Annotated[str | None, Field(alias="displayName")] = None
+    email: str | None = None
+    image_url: Annotated[str | None, Field(alias="imageUrl")] = None
+    is_active: Annotated[bool, Field(alias="isActive")]
+    last_used_at: Annotated[int, Field(alias="lastUsedAt")]
+    selected_workspace_account_id: Annotated[
+        str | None, Field(alias="selectedWorkspaceAccountId")
+    ] = None
+    session_id: Annotated[str, Field(alias="sessionId")]
+    user_id: Annotated[str | None, Field(alias="userId")] = None
+    workspaces: list[AccountSessionWorkspace]
 
 
 class ShowAgentMessageDisplay(BaseModel):
@@ -12005,6 +12152,9 @@ class AgentMessageModeration(BaseModel):
     )
     display: AgentMessageDisplay | None = None
     moderated: bool
+    prompt_wellbeing_results: Annotated[
+        list[PromptWellbeingResult] | None, Field(alias="promptWellbeingResults")
+    ] = None
 
 
 class AppInfo(BaseModel):
@@ -12147,6 +12297,18 @@ class ReviewStartRequest(BaseModel):
     params: ReviewStartParams
 
 
+class AccountGatewayOAuthLoginRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/gatewayOAuth/login"],
+        Field(title="Account/gatewayOAuth/loginRequestMethod"),
+    ]
+    params: GatewayOAuthLoginParams | None = None
+
+
 class ModelProviderConfigWriteRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12253,12 +12415,6 @@ class Config(BaseModel):
         ),
     ] = None
     browser_use: BrowserUseConfig | None = None
-    client_search_provider: Annotated[
-        WebSearchProvider | None,
-        Field(
-            description="Effective tools.client_search_provider hint. Model-selected providers take precedence."
-        ),
-    ] = None
     compact_prompt: str | None = None
     computer_use: ComputerUseConfig | None = None
     desktop: dict[str, Any] | None = None
@@ -12427,86 +12583,6 @@ class FileSystemSandboxEntry(BaseModel):
 
 class FunctionCallOutputBody(RootModel[str | list[FunctionCallOutputContentItem]]):
     root: str | list[FunctionCallOutputContentItem]
-
-
-class GetAccountRateLimitsResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    account_id: Annotated[
-        str | None,
-        Field(
-            alias="accountId",
-            description="Account associated with this usage snapshot, when supplied by the backend.",
-        ),
-    ] = None
-    ordinary_usage_allowed: Annotated[
-        bool | None,
-        Field(
-            alias="ordinaryUsageAllowed",
-            description="Backend permission for ordinary included usage, validated against the active account. Null means unavailable; clients must not infer recovery from percentages or reset times.",
-        ),
-    ] = None
-    pending_reset_credit: Annotated[
-        PendingAccountRateLimitResetCredit | None,
-        Field(
-            alias="pendingResetCredit",
-            description="An unresolved reset for this seat. Reuse its immutable request and credit identifiers.",
-        ),
-    ] = None
-    rate_limit_reset_credits: Annotated[
-        RateLimitResetCreditsSummary | None, Field(alias="rateLimitResetCredits")
-    ] = None
-    rate_limit_upsell: Annotated[
-        Any | None,
-        Field(
-            alias="rateLimitUpsell",
-            description="Optional backend-owned banner from the same usage read. Its nested keys retain the backend's snake_case contract; an absent banner leaves the client's existing UI unchanged.",
-        ),
-    ] = None
-    rate_limits: Annotated[
-        RateLimitSnapshot,
-        Field(
-            alias="rateLimits",
-            description="Backward-compatible single-bucket view; mirrors the historical payload.",
-        ),
-    ]
-    rate_limits_by_limit_id: Annotated[
-        dict[str, Any] | None,
-        Field(
-            alias="rateLimitsByLimitId",
-            description="Multi-bucket view keyed by metered `limit_id` (for example, `codex`).",
-        ),
-    ] = None
-    reset_owner_key: Annotated[
-        str | None,
-        Field(
-            alias="resetOwnerKey",
-            description="Opaque binding to the exact execution seat that supplied this usage read. Clients must preserve it when confirming a reset; a missing key cannot authorize spending.",
-        ),
-    ] = None
-
-
-class GetAccountResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    account: Account | None = None
-    account_pool: Annotated[
-        AccountPoolReadResponse | None,
-        Field(
-            alias="accountPool",
-            description="Native multi-account pool snapshot when `[account_pool]` is configured.\n\nStable clients (including mobile) can use this field from `account/read` instead of the experimental `accountPool/read` RPC to show per-profile availability and cooldowns.",
-        ),
-    ] = None
-    requires_openai_auth: Annotated[bool, Field(alias="requiresOpenaiAuth")]
-    user_id: Annotated[
-        str | None,
-        Field(
-            alias="userId",
-            description="ChatGPT user ID belonging to this account response, when available.",
-        ),
-    ] = None
 
 
 class GetAccountTokenUsageResponse(BaseModel):
@@ -12688,6 +12764,38 @@ class PluginSummary(BaseModel):
     version: Annotated[
         str | None,
         Field(description="Version advertised by the remote marketplace backend when available."),
+    ] = None
+
+
+class RateLimitSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    credits: CreditsSnapshot | None = None
+    individual_limit: Annotated[
+        SpendControlLimitSnapshot | None, Field(alias="individualLimit")
+    ] = None
+    limit_id: Annotated[str | None, Field(alias="limitId")] = None
+    limit_name: Annotated[str | None, Field(alias="limitName")] = None
+    normal_model_slug: Annotated[
+        str | None,
+        Field(
+            alias="normalModelSlug",
+            description="Normal model whose display name and reasoning options describe this quota alias.",
+        ),
+    ] = None
+    plan_type: Annotated[PlanType | None, Field(alias="planType")] = None
+    primary: RateLimitWindow | None = None
+    rate_limit_reached_type: Annotated[
+        RateLimitReachedType | None, Field(alias="rateLimitReachedType")
+    ] = None
+    secondary: RateLimitWindow | None = None
+    spend_control_reached: Annotated[
+        bool | None,
+        Field(
+            alias="spendControlReached",
+            description="Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
+        ),
     ] = None
 
 
@@ -12897,56 +13005,6 @@ class ItemFileChangePatchUpdatedServerNotification(BaseModel):
         Field(title="Item/fileChange/patchUpdatedNotificationMethod"),
     ]
     params: FileChangePatchUpdatedNotification
-
-
-class AccountUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[Literal["account/updated"], Field(title="Account/updatedNotificationMethod")]
-    params: AccountUpdatedNotification
-
-
-class AccountRateLimitsUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["account/rateLimits/updated"],
-        Field(title="Account/rateLimits/updatedNotificationMethod"),
-    ]
-    params: AccountRateLimitsUpdatedNotification
-
-
-class AccountPoolUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["accountPool/updated"], Field(title="AccountPool/updatedNotificationMethod")
-    ]
-    params: AccountPoolUpdatedNotification
 
 
 class AppListUpdatedServerNotification(BaseModel):
@@ -13356,6 +13414,13 @@ class TurnsPage(BaseModel):
     next_cursor: Annotated[str | None, Field(alias="nextCursor")] = None
 
 
+class AccountRateLimitsUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    rate_limits: Annotated[RateLimitSnapshot, Field(alias="rateLimits")]
+
+
 class AdditionalFileSystemPermissions(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13401,6 +13466,13 @@ class ConfigRequirements(BaseModel):
     allow_browser_and_computer_use: Annotated[
         bool | None, Field(alias="allowBrowserAndComputerUse")
     ] = None
+    allow_local: Annotated[
+        bool | None,
+        Field(
+            alias="allowLocal",
+            description="Whether managed requirements allow local Codex sessions. Defaults to true, including when an older server omits this field.",
+        ),
+    ] = True
     allow_login_shell: Annotated[bool | None, Field(alias="allowLoginShell")] = None
     allow_managed_hooks_only: Annotated[bool | None, Field(alias="allowManagedHooksOnly")] = None
     allow_remote_control: Annotated[bool | None, Field(alias="allowRemoteControl")] = None
@@ -13547,6 +13619,86 @@ class ExternalAgentConfigImportParams(BaseModel):
     source: Annotated[
         str | None,
         Field(description="Optional identifier for the product that initiated the import."),
+    ] = None
+
+
+class GetAccountRateLimitsResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account_id: Annotated[
+        str | None,
+        Field(
+            alias="accountId",
+            description="Account associated with this usage snapshot, when supplied by the backend.",
+        ),
+    ] = None
+    ordinary_usage_allowed: Annotated[
+        bool | None,
+        Field(
+            alias="ordinaryUsageAllowed",
+            description="Backend permission for ordinary included usage, validated against the active account. Null means unavailable; clients must not infer recovery from percentages or reset times.",
+        ),
+    ] = None
+    pending_reset_credit: Annotated[
+        PendingAccountRateLimitResetCredit | None,
+        Field(
+            alias="pendingResetCredit",
+            description="An unresolved reset for this seat. Reuse its immutable request and credit identifiers.",
+        ),
+    ] = None
+    rate_limit_reset_credits: Annotated[
+        RateLimitResetCreditsSummary | None, Field(alias="rateLimitResetCredits")
+    ] = None
+    rate_limit_upsell: Annotated[
+        Any | None,
+        Field(
+            alias="rateLimitUpsell",
+            description="Optional backend-owned banner from the same usage read. Its nested keys retain the backend's snake_case contract; an absent banner leaves the client's existing UI unchanged.",
+        ),
+    ] = None
+    rate_limits: Annotated[
+        RateLimitSnapshot,
+        Field(
+            alias="rateLimits",
+            description="Backward-compatible single-bucket view; mirrors the historical payload.",
+        ),
+    ]
+    rate_limits_by_limit_id: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="rateLimitsByLimitId",
+            description="Multi-bucket view keyed by metered `limit_id` (for example, `codex`).",
+        ),
+    ] = None
+    reset_owner_key: Annotated[
+        str | None,
+        Field(
+            alias="resetOwnerKey",
+            description="Opaque binding to the exact execution seat that supplied this usage read. Clients must preserve it when confirming a reset; a missing key cannot authorize spending.",
+        ),
+    ] = None
+
+
+class GetAccountResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account: Account | None = None
+    account_pool: Annotated[
+        AccountPoolReadResponse | None,
+        Field(
+            alias="accountPool",
+            description="Native multi-account pool snapshot when `[account_pool]` is configured.\n\nStable clients (including mobile) can use this field from `account/read` instead of the experimental `accountPool/read` RPC to show per-profile availability and cooldowns.",
+        ),
+    ] = None
+    requires_openai_auth: Annotated[bool, Field(alias="requiresOpenaiAuth")]
+    user_id: Annotated[
+        str | None,
+        Field(
+            alias="userId",
+            description="ChatGPT user ID belonging to this account response, when available.",
+        ),
     ] = None
 
 
@@ -13748,6 +13900,56 @@ class ItemCompletedServerNotification(BaseModel):
     ] = None
     method: Annotated[Literal["item/completed"], Field(title="Item/completedNotificationMethod")]
     params: ItemCompletedNotification
+
+
+class AccountUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[Literal["account/updated"], Field(title="Account/updatedNotificationMethod")]
+    params: AccountUpdatedNotification
+
+
+class AccountRateLimitsUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["account/rateLimits/updated"],
+        Field(title="Account/rateLimits/updatedNotificationMethod"),
+    ]
+    params: AccountRateLimitsUpdatedNotification
+
+
+class AccountPoolUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["accountPool/updated"], Field(title="AccountPool/updatedNotificationMethod")
+    ]
+    params: AccountPoolUpdatedNotification
 
 
 class Thread(BaseModel):
@@ -14746,6 +14948,7 @@ class ServerNotification(
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
+        | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification
         | HookStartedServerNotification
         | TurnCompletedServerNotification
@@ -14837,6 +15040,7 @@ class ServerNotification(
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
+        | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification
         | HookStartedServerNotification
         | TurnCompletedServerNotification

@@ -52,7 +52,9 @@ impl AccountManager {
             self.config.codex_home.to_path_buf(),
             factory,
             self.config.config_layer_stack.requirements_toml(),
-        );
+            /*previous*/ None,
+        )
+        .await;
         let config = codex_core::config::ConfigBuilder::default()
             .codex_home(self.config.codex_home.to_path_buf())
             .cli_overrides(vec![(

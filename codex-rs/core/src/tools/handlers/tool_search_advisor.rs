@@ -27,6 +27,7 @@ pub(super) async fn ranked_ids(
     handler: &ToolSearchHandler,
     invocation: &ToolInvocation,
     query: &str,
+    matched_ids: &[usize],
     baseline: &[usize],
     limit: usize,
 ) -> Vec<usize> {
@@ -38,12 +39,10 @@ pub(super) async fn ranked_ids(
     if settings.mode == DecisionAdvisorMode::Off || invocation.cancellation_token.is_cancelled() {
         return baseline.to_vec();
     }
-    let mut indices = handler
-        .search_scorer
-        .matches(&handler.search_embedder.embed(query))
-        .into_iter()
+    let mut indices = matched_ids
+        .iter()
+        .copied()
         .take(DECISION_ADVISOR_MAX_CANDIDATES)
-        .map(|result| result.id)
         .collect::<Vec<_>>();
     // Small catalogs can be considered in full even when lexical search misses synonyms or
     // Chinese queries. Crowded catalogs reserve a few slots for deterministic catalog coverage.

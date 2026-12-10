@@ -32,27 +32,49 @@ impl ProfileRoutingOwners {
         let Some(processor) = self.processor.get() else {
             return;
         };
-        let mut profiles = self.profiles.lock().await;
-        profiles.retain(|id, owner| {
-            managers.iter().any(|(candidate, manager)| {
-                candidate == id && owner.auth_manager.ptr_eq(&Arc::downgrade(manager))
-            })
-        });
-        for (id, manager) in managers {
-            if profiles.contains_key(&id) {
-                continue;
-            }
-            let owner = Arc::new(ProfileRoutingOwner {
-                processor: processor.clone(),
-                auth_manager: Arc::downgrade(&manager),
-                cache: Arc::new(Mutex::new(None)),
-                fetches: Arc::new(Mutex::new(HashMap::new())),
-                config_manager: processor.upgrade().map(|processor| {
+        let pending = {
+            let mut profiles = self.profiles.lock().await;
+            profiles.retain(|id, owner| {
+                managers.iter().any(|(candidate, manager)| {
+                    candidate == id && owner.auth_manager.ptr_eq(&Arc::downgrade(manager))
+                })
+            });
+            managers
+                .into_iter()
+                .filter(|(id, _)| !profiles.contains_key(id))
+                .collect::<Vec<_>>()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let mut built = Vec::with_capacity(pending.len());
+        for (id, manager) in pending {
+            let config_manager = match processor.upgrade() {
+                Some(processor) => Some(
                     processor
                         .config_manager
                         .for_profile_routing(Arc::clone(&manager), &processor.config)
+                        .await,
+                ),
+                None => None,
+            };
+            built.push((
+                id,
+                manager.clone(),
+                Arc::new(ProfileRoutingOwner {
+                    processor: processor.clone(),
+                    auth_manager: Arc::downgrade(&manager),
+                    cache: Arc::new(Mutex::new(None)),
+                    fetches: Arc::new(Mutex::new(HashMap::new())),
+                    config_manager,
                 }),
-            });
+            ));
+        }
+        let mut profiles = self.profiles.lock().await;
+        for (id, manager, owner) in built {
+            if profiles.contains_key(&id) {
+                continue;
+            }
             let resolver: Arc<dyn WorkspaceRoutingResolver> = owner.clone();
             if manager.set_workspace_routing_resolver_if_unset(Arc::downgrade(&resolver)) {
                 profiles.insert(id, owner);

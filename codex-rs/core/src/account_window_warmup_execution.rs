@@ -151,7 +151,7 @@ pub(super) async fn warm_profile_with_guard(
         .model_provider(provider),
         agent_identity_auth_policy(&config.features),
         thread_id,
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids::ThreadContextIds::for_thread(),
         SessionSource::Cli,
         warmup_originator(),
         models

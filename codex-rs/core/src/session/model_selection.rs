@@ -29,9 +29,10 @@ pub(super) fn initial_intent(config: &Config, history: &InitialHistory) -> Model
     }
     if let InitialHistory::Resumed(resumed) = history
         && let Some(intent) = resumed.history.iter().rev().find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
-                if event.thread_id == Some(resumed.conversation_id) =>
-            {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } if event.thread_id == Some(resumed.conversation_id) => {
                 event.thread_settings.model_selection_intent
             }
             _ => None,

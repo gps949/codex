@@ -106,26 +106,34 @@ fn warmup_base_instructions(model_info: &ModelInfo) -> BaseInstructions {
 fn warmup_tool_specs(model_info: &ModelInfo) -> Arc<[ToolSpec]> {
     let model_messages = ResolvedModelMessages::from_model(model_info);
     match model_info.tool_mode {
-        Some(ToolMode::CodeMode | ToolMode::CodeModeOnly) => Arc::from([
-            create_code_mode_tool(
-                codex_code_mode::build_exec_tool_description_and_definitions(
-                    &[],
-                    &[],
-                    &BTreeMap::new(),
-                    codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS,
-                    matches!(model_info.tool_mode, Some(ToolMode::CodeModeOnly)),
-                    ImageDetailVisibility::Visible,
-                    codex_code_mode::DeferredToolDiscovery::Catalog,
-                    /*incremental_exec_enabled*/ false,
-                    model_messages.code_mode(),
-                )
-                .0,
-            ),
-            create_wait_tool(
-                model_messages.code_mode_wait_description_override(),
-                model_messages.code_mode_wait_parameters_override(),
-            ),
-        ]),
+        Some(ToolMode::CodeMode | ToolMode::CodeModeOnly) => {
+            let catalog_format = if model_info.code_mode_all_tools_schema.unwrap_or(false) {
+                codex_code_mode::ToolCatalogFormat::Structured
+            } else {
+                codex_code_mode::ToolCatalogFormat::Legacy
+            };
+            Arc::from([
+                create_code_mode_tool(
+                    codex_code_mode::build_exec_tool_description_and_definitions(
+                        &[],
+                        &[],
+                        &BTreeMap::new(),
+                        codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS,
+                        matches!(model_info.tool_mode, Some(ToolMode::CodeModeOnly)),
+                        ImageDetailVisibility::Visible,
+                        codex_code_mode::DeferredToolDiscovery::Catalog,
+                        /*incremental_exec_enabled*/ false,
+                        catalog_format,
+                        model_messages.code_mode(),
+                    )
+                    .0,
+                ),
+                create_wait_tool(
+                    model_messages.code_mode_wait_description_override(),
+                    model_messages.code_mode_wait_parameters_override(),
+                ),
+            ])
+        }
         Some(ToolMode::Direct) | None => Arc::from([
             create_exec_command_tool(ExecCommandHandlerOptions {
                 allow_tty: true,
@@ -138,7 +146,7 @@ fn warmup_tool_specs(model_info: &ModelInfo) -> Arc<[ToolSpec]> {
             create_view_image_tool(ViewImageToolOptions {
                 can_request_original_image_detail: false,
                 unified_image_budget: false,
-                include_environment_id: false,
+                environment_id_description: None,
             }),
         ]),
     }

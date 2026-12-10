@@ -35,6 +35,21 @@ async fn received_request(
     (connection_id, request)
 }
 
+async fn received_replayed_request(
+    messages: &mut mpsc::Receiver<OutgoingEnvelope>,
+) -> (ConnectionId, ServerRequest) {
+    let Some(OutgoingEnvelope::ToConnection {
+        connection_id,
+        message: OutgoingMessage::Request(request),
+        write_complete_tx: Some(write_complete_tx),
+    }) = messages.recv().await
+    else {
+        panic!("expected a replayed targeted server request");
+    };
+    let _ = write_complete_tx.send(());
+    (connection_id, request)
+}
+
 #[tokio::test]
 async fn owned_response_and_error_require_the_owner_without_consuming_the_callback() {
     let (sender, mut messages) = mpsc::channel(4);
@@ -119,13 +134,13 @@ async fn owned_requests_are_not_replayed_but_shared_requests_remain_replayable_a
         outgoing.pending_requests_for_thread(thread_id).await,
         vec![shared_request.clone()]
     );
-    outgoing
-        .replay_requests_to_connection_for_thread(ConnectionId(2), thread_id)
-        .await;
-    assert_eq!(
-        received_request(&mut messages).await,
-        (ConnectionId(2), shared_request)
+    outgoing.connection_initialized(ConnectionId(2)).await;
+    let pending_requests = outgoing.pending_requests_for_thread(thread_id).await;
+    let ((), replayed) = tokio::join!(
+        outgoing.replay_requests_to_connection(ConnectionId(2), pending_requests),
+        received_replayed_request(&mut messages),
     );
+    assert_eq!(replayed, (ConnectionId(2), shared_request));
     assert!(messages.try_recv().is_err());
     let answer = json!({"answers": {}});
     outgoing

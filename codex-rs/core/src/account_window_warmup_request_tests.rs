@@ -49,7 +49,7 @@ async fn run_warmup_websocket(events: Vec<Value>) -> anyhow::Result<WarmupStream
         codex_model_provider::create_model_provider(provider, /*auth_manager*/ None),
         AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Cli,
         "warmup-test".to_string(),
         /*model_verbosity*/ None,

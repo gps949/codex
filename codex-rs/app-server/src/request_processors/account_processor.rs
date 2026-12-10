@@ -2,6 +2,7 @@ use super::bedrock_auth::BedrockProviderConfig;
 use super::bedrock_auth::clear_user_model_provider_if_bedrock;
 use super::bedrock_auth::prepare_bedrock_provider;
 use super::config_processor::map_error as map_config_error;
+use super::config_processor::refresh_guardian_policy;
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
 use crate::external_auth::ExternalAuthBridge;
@@ -16,6 +17,7 @@ use crate::mobile_account_bridge::push_account_pool_warning;
 use crate::model_catalog::ModelCatalog;
 use crate::outgoing_message::AccountNotification;
 use chrono::DateTime;
+use codex_app_server_protocol::BedrockProviderId;
 use codex_app_server_protocol::DesktopOnboardingEntrypoint;
 use codex_app_server_protocol::GetAccountRateLimitsParams;
 use codex_app_server_protocol::TurnStartParams;
@@ -26,6 +28,7 @@ use codex_login::LoginOnboardingEntrypoint;
 use codex_login::login_with_bedrock_access_keys;
 use codex_mcp::ema_auth_scope;
 use codex_model_provider::is_supported_amazon_bedrock_region;
+use codex_model_provider::provider_uses_first_party_auth_path;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::ThreadId;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
@@ -43,6 +46,8 @@ mod pool_updates;
 mod profile_workspace_routing;
 mod rate_limit_resets;
 mod security_setup;
+mod usage;
+mod voice_settings;
 mod warmup_debug;
 mod workspace_routing;
 mod workspace_switching;
@@ -543,11 +548,16 @@ impl AccountRequestProcessor {
                 )
                 .await;
             }
-            LoginAccountParams::AmazonBedrock { api_key, region } => {
+            LoginAccountParams::AmazonBedrock {
+                api_key,
+                region,
+                provider_id,
+            } => {
                 self.login_amazon_bedrock_v2(
                     request_id,
                     BedrockLoginCredentials::ApiKey(api_key),
                     region,
+                    provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
                 )
                 .await;
             }
@@ -556,6 +566,7 @@ impl AccountRequestProcessor {
                 secret_access_key,
                 session_token,
                 region,
+                provider_id,
             } => {
                 self.login_amazon_bedrock_v2(
                     request_id,
@@ -565,6 +576,7 @@ impl AccountRequestProcessor {
                         session_token,
                     },
                     region,
+                    provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
                 )
                 .await;
             }
@@ -671,6 +683,7 @@ impl AccountRequestProcessor {
         request_id: ConnectionRequestId,
         credentials: BedrockLoginCredentials,
         region: String,
+        provider_id: BedrockProviderId,
     ) {
         let result = async {
             self.ensure_provider_login_allowed(CloudLoginProvider::AmazonBedrock)?;
@@ -704,6 +717,7 @@ impl AccountRequestProcessor {
             let write = prepare_bedrock_provider(
                 &self.config_manager,
                 BedrockProviderConfig {
+                    provider_id,
                     region: matches!(&credentials, BedrockLoginCredentials::AccessKeys { .. })
                         .then_some(region),
                     profile: None,
@@ -1092,7 +1106,8 @@ impl AccountRequestProcessor {
                 .map_err(|err| internal_error(err.to_string()))?;
         }
         self.config_manager
-            .update_managed_config_loader(self.auth_manager.clone(), &self.config);
+            .update_managed_config_loader(self.auth_manager.clone(), &self.config)
+            .await;
         self.config_manager
             .sync_default_client_residency_requirement()
             .await;
@@ -1139,13 +1154,15 @@ impl AccountRequestProcessor {
             }
             let _ = runtime.sync().await;
         }
-        if payload.success
-            && let Err(error) = self.read_account(/*request*/ None).await
-        {
+        let logged_in = payload.success;
+        if logged_in && let Err(error) = self.read_account(/*request*/ None).await {
             payload.success = false;
             payload.error = Some(error.to_string());
         }
-        if payload.success && auth_changes.borrow().owner_generation == owner_generation {
+        if logged_in && auth_changes.borrow().owner_generation == owner_generation {
+            refresh_guardian_policy(&self.thread_manager).await;
+        }
+        if logged_in && auth_changes.borrow().owner_generation == owner_generation {
             Self::maybe_refresh_plugin_caches_for_current_config(
                 &self.config_manager,
                 &self.thread_manager,
@@ -1154,7 +1171,6 @@ impl AccountRequestProcessor {
             .await;
         }
 
-        let success = payload.success;
         self.outgoing
             .send_account_notification(
                 /*connection_id*/ None,
@@ -1164,7 +1180,7 @@ impl AccountRequestProcessor {
             )
             .await;
 
-        if success {
+        if logged_in {
             let notification = self.current_account_updated_notification();
             self.outgoing
                 .send_account_notification(
@@ -1189,7 +1205,8 @@ impl AccountRequestProcessor {
                 .invalidate_mcp_runtimes_for(McpRefreshReason::AccountAuthReloaded)
                 .await;
             self.config_manager
-                .update_managed_config_loader(self.auth_manager.clone(), &self.config);
+                .update_managed_config_loader(self.auth_manager.clone(), &self.config)
+                .await;
             self.config_manager
                 .sync_default_client_residency_requirement()
                 .await;
@@ -1251,6 +1268,7 @@ impl AccountRequestProcessor {
         self.model_catalog.invalidate().await;
         *self.workspace_routing.lock().await = None;
 
+        refresh_guardian_policy(&self.thread_manager).await;
         Self::maybe_refresh_plugin_caches_for_current_config(
             &self.config_manager,
             &self.thread_manager,
@@ -1591,6 +1609,41 @@ impl AccountRequestProcessor {
         // Same ordering requirement as account/read: pool ExternalAuth must be installed before
         // resolving ChatGPT credentials from per-profile credential homes.
         let account_pool = self.get_account_pool_response().await?;
+        if let Some(thread_id) = params.thread_id.as_deref() {
+            let thread_id = ThreadId::from_string(thread_id)
+                .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+            let thread = self
+                .thread_manager
+                .get_thread(thread_id)
+                .await
+                .map_err(|_| invalid_request(format!("thread not found: {thread_id}")))?;
+            let config = thread.config().await;
+            self.config_manager
+                .check_thread_model_provider(&config)
+                .await
+                .map_err(|err| config_load_error(&err))?;
+            if config.model_provider.usage_url.is_some() {
+                return usage::read(&config, Arc::clone(&self.auth_manager)).await;
+            }
+            if !provider_uses_first_party_auth_path(&config.model_provider) {
+                let mut error = invalid_request(format!(
+                    "usage is unavailable for model provider `{}`",
+                    config.model_provider_id
+                ));
+                error.data = Some(serde_json::json!({ "reason": "usageUnavailable" }));
+                return Err(error);
+            }
+        }
+
+        // Thread overrides select the provider, but must not redirect ChatGPT account credentials.
+        let config = self
+            .config_manager
+            .load_latest_config(/*fallback_cwd*/ None)
+            .await
+            .map_err(|err| config_load_error(&err))?;
+        if params.thread_id.is_none() && config.model_provider.usage_url.is_some() {
+            return usage::read(&config, Arc::clone(&self.auth_manager)).await;
+        }
 
         let Some((auth, http_client_factory)) =
             self.auth_manager.auth_with_http_client_factory().await
@@ -1644,8 +1697,9 @@ impl AccountRequestProcessor {
             ));
         }
 
-        let (client, backend_base_url) = self
-            .backend_client_with_endpoint(&auth, http_client_factory)
+        let backend_base_url = config.chatgpt_base_url.clone();
+        let client = self
+            .backend_client_for_config(&config, &auth, http_client_factory)
             .await?;
 
         let usage_request = async {
@@ -2266,7 +2320,9 @@ pub(crate) async fn logout_configured_account(
         .reload_with_cached_auth()
         .await
         .map_err(|err| internal_error(format!("logout failed: {err}")))?;
-    config_manager.update_managed_config_loader(Arc::clone(auth_manager), fallback_config);
+    config_manager
+        .update_managed_config_loader(Arc::clone(auth_manager), fallback_config)
+        .await;
     let config = config_manager
         .load_latest_config(/*fallback_cwd*/ None)
         .await;

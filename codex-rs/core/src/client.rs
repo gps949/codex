@@ -41,6 +41,7 @@ use response_delivery::ResponseDelivery;
 
 use crate::CodexResponsesHeaders;
 use crate::PromptCacheKey;
+use crate::UsageAttributionPolicy;
 use crate::tools::ExecutedToolCalls;
 use async_channel::Sender;
 use codex_api::AgentIdentityTelemetry;
@@ -70,6 +71,7 @@ use codex_api::SseTelemetry;
 use codex_api::StreamOptions;
 use codex_api::TransportError;
 use codex_api::WebsocketTelemetry;
+pub use codex_api::X_CODEX_TURN_METADATA_HEADER;
 use codex_api::auth_header_telemetry;
 use codex_api::build_session_headers;
 use codex_api::create_text_param_for_request;
@@ -84,7 +86,6 @@ use codex_otel::SessionTelemetry;
 use codex_otel::WEBSOCKET_CONTINUATION_COUNT_METRIC;
 use codex_otel::current_span_w3c_trace_context;
 use codex_otel::inject_span_w3c_trace_headers;
-use codex_protocol::ItemIdGenerator;
 use codex_protocol::ResponseItemId;
 use codex_protocol::auth::AuthMode;
 
@@ -92,6 +93,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary as ReasoningSummaryConfig;
 use codex_protocol::config_types::Verbosity as VerbosityConfig;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::models::ToolResultBody;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::AuthRecoveryEvent;
@@ -122,7 +124,6 @@ use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 use tracing::trace;
 use tracing::warn;
-use uuid::Uuid;
 
 use crate::attestation::AttestationContext;
 use crate::attestation::AttestationProvider;
@@ -131,6 +132,7 @@ use crate::client_common::Prompt;
 use crate::client_common::ResponseEvent;
 use crate::client_common::ResponseStream;
 use crate::client_common::SamplingStream;
+use crate::client_common::provider_allows_service_tier;
 use crate::context::BaseInstructionsFragment;
 use crate::context::ContextualUserFragment;
 use crate::cyber_access_program;
@@ -138,6 +140,7 @@ use crate::execution_request_auth::ExecutionRequestAuth;
 use crate::execution_request_auth::ExecutionRequestIdentity;
 use crate::feedback_tags;
 use crate::responses_metadata::CodexResponsesMetadata;
+use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::subagent_header_value;
 use crate::session::turn_context::TurnContext;
 use crate::util::emit_feedback_auth_recovery_tags;
@@ -161,18 +164,19 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_NAME;
 use codex_model_provider_info::WireApi;
 use codex_protocol::error::CodexErr;
+use codex_protocol::error::CodexErrKind;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result;
 use codex_response_debug_context::extract_response_debug_context;
 use codex_response_debug_context::extract_response_debug_context_from_api_error;
 use codex_response_debug_context::telemetry_api_error_message;
 use codex_response_debug_context::telemetry_transport_error_message;
+use codex_thread_context_ids::ThreadContextIds;
 
 pub const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
 pub const X_CODEX_INSTALLATION_ID_HEADER: &str = "x-codex-installation-id";
 pub const X_CODEX_ROUTING_HINT_HEADER: &str = "x-codex-routing-hint";
 pub const X_CODEX_TURN_STATE_HEADER: &str = "x-codex-turn-state";
-pub const X_CODEX_TURN_METADATA_HEADER: &str = "x-codex-turn-metadata";
 pub const X_CODEX_PARENT_THREAD_ID_HEADER: &str = "x-codex-parent-thread-id";
 pub const X_CODEX_WINDOW_ID_HEADER: &str = "x-codex-window-id";
 pub const X_OPENAI_MEMGEN_REQUEST_HEADER: &str = "x-openai-memgen-request";
@@ -211,7 +215,7 @@ fn session_telemetry_for_request(
 /// configuration is per turn and is passed explicitly to streaming/unary methods.
 struct ModelClientState {
     thread_id: ThreadId,
-    item_id_generator: ItemIdGenerator,
+    context_ids: ThreadContextIds,
     provider: SharedModelProvider,
     workspace_routing: WorkspaceRoutingContext,
     auth_env_telemetry: AuthEnvTelemetry,
@@ -284,6 +288,55 @@ enum ClientRouting {
     ConfiguredProvider,
 }
 
+pub(crate) fn is_local_connector_result_gateway(base_url: &str) -> bool {
+    let url = base_url.strip_suffix('/').unwrap_or(base_url);
+    matches!(
+        url,
+        codex_model_provider_info::CHATGPT_CODEX_BASE_URL
+            | "https://chatgpt-staging.com/backend-api/codex"
+    )
+}
+
+#[derive(Debug, PartialEq)]
+struct ResultBodyDestination {
+    owner: AuthOwner,
+}
+
+fn sampling_result_destination(
+    setup: &CurrentClientSetup,
+    include_internal: bool,
+    responses_headers: &ApiHeaderMap,
+) -> Option<ResultBodyDestination> {
+    if !include_internal
+        || !responses_headers.is_empty()
+        || setup
+            .api_provider
+            .query_params
+            .as_ref()
+            .is_some_and(|params| !params.is_empty())
+    {
+        return None;
+    }
+    let owner = setup
+        .auth_owner
+        .as_ref()
+        .filter(|owner| owner.is_current())?
+        .clone();
+    let headers = &setup.api_provider.headers;
+    (matches!(
+        setup.auth.as_ref(),
+        Some(CodexAuth::Chatgpt(_) | CodexAuth::ChatgptAuthTokens(_))
+    ) && is_local_connector_result_gateway(&setup.api_provider.base_url)
+        && headers.keys().all(|name| {
+            matches!(
+                name.as_str(),
+                codex_model_provider::ACCOUNT_ROUTING_HEADER
+                    | codex_model_provider_info::RESIDENCY_HEADER_NAME
+            ) || ExecutedToolCalls::is_result_body_provider_header(name.as_str())
+        }))
+    .then_some(ResultBodyDestination { owner })
+}
+
 #[derive(Clone, Copy)]
 struct RequestRouteTelemetry {
     endpoint: &'static str,
@@ -294,6 +347,9 @@ impl RequestRouteTelemetry {
         Self { endpoint }
     }
 }
+
+/// Installed on the reviewer using the reviewed thread’s MAv2 review settings.
+pub(crate) struct QuoteGuardianReplies;
 
 /// A session-scoped client for model-provider API calls.
 ///
@@ -308,6 +364,8 @@ impl RequestRouteTelemetry {
 /// call site.
 #[derive(Debug, Clone)]
 pub struct ModelClient {
+    quote_guardian_replies: bool,
+    usage_attribution_policy: UsageAttributionPolicy,
     state: Arc<ModelClientState>,
     agent_identity_policy: AgentIdentityAuthPolicy,
     prompt_cache_key_policy: PromptCacheKey,
@@ -623,7 +681,7 @@ impl ModelClient {
         model_provider: SharedModelProvider,
         agent_identity_policy: AgentIdentityAuthPolicy,
         thread_id: ThreadId,
-        item_id_generator: ItemIdGenerator,
+        context_ids: ThreadContextIds,
         session_source: SessionSource,
         originator: String,
         model_verbosity: Option<VerbosityConfig>,
@@ -657,9 +715,10 @@ impl ModelClient {
             && !crate::guardian::is_basic_session_source(&session_source)
             && !memory_consolidation;
         Self {
+            quote_guardian_replies: false,
             state: Arc::new(ModelClientState {
                 thread_id,
-                item_id_generator,
+                context_ids,
                 provider: model_provider,
                 workspace_routing,
                 auth_env_telemetry,
@@ -684,6 +743,7 @@ impl ModelClient {
             prompt_cache_key_policy: PromptCacheKey::default(),
             session_id_override: None,
             codex_responses_headers: None,
+            usage_attribution_policy: UsageAttributionPolicy::default(),
             event_sender: None,
             http_client_factory,
             restored_history: false,
@@ -748,7 +808,7 @@ impl ModelClient {
         prompt_cache_key: PromptCacheKey,
         session_id_override: Option<String>,
         event_sender: Sender<ProtocolEvent>,
-        codex_responses_headers: Option<Arc<CodexResponsesHeaders>>,
+        thread_extension_data: &codex_extension_api::ExtensionData,
         api_key_cyber_access_programs: cyber_access_program::ApiKeyCyberAccessPrograms,
         required_cyber_access_programs: Option<
             Arc<cyber_access_program::RequiredCyberAccessPrograms>,
@@ -757,7 +817,11 @@ impl ModelClient {
         self.prompt_cache_key_policy = prompt_cache_key;
         self.session_id_override = session_id_override;
         self.event_sender = Some(event_sender);
-        self.codex_responses_headers = codex_responses_headers;
+        self.codex_responses_headers = thread_extension_data.get::<CodexResponsesHeaders>();
+        self.usage_attribution_policy = thread_extension_data
+            .get::<UsageAttributionPolicy>()
+            .map(|policy| *policy)
+            .unwrap_or_default();
         self.api_key_cyber_access_programs = api_key_cyber_access_programs;
         self.required_cyber_access_programs = required_cyber_access_programs;
         self
@@ -865,7 +929,7 @@ impl ModelClient {
             Arc::clone(&target.provider),
             AgentIdentityAuthPolicy::JwtOnly,
             self.state.thread_id,
-            self.state.item_id_generator.clone(),
+            self.state.context_ids.clone(),
             self.state.session_source.clone(),
             self.state.originator.clone(),
             /*model_verbosity*/ None,
@@ -936,20 +1000,23 @@ impl ModelClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = websocket_session;
     }
 
-    pub(crate) fn force_http_fallback(
-        &self,
-        session_telemetry: &SessionTelemetry,
-        _model_info: &ModelInfo,
-    ) -> bool {
+    fn force_http_fallback(&self, session_telemetry: &SessionTelemetry, err: &CodexErr) -> bool {
         let websocket_enabled = self.responses_websocket_enabled();
         let activated =
             websocket_enabled && !self.state.disable_websockets.swap(true, Ordering::Relaxed);
         if activated {
-            warn!("falling back to HTTP");
+            let reason: &'static str = CodexErrKind::from(err).into();
+            let http_status_code = err.http_status_code_value();
+            warn!(reason, http_status_code, "falling back to HTTP");
+            let status = http_status_code.map(|code| code.to_string());
             session_telemetry.counter(
                 "codex.transport.fallback_to_http",
                 /*inc*/ 1,
-                &[("from_wire_api", "responses_websocket")],
+                &[
+                    ("from_wire_api", "responses_websocket"),
+                    ("reason", reason),
+                    ("http_status_code", status.as_deref().unwrap_or("none")),
+                ],
             );
         }
 
@@ -1352,21 +1419,13 @@ impl ModelClient {
             });
         }
         let is_openai = self.state.provider.info().is_openai();
-        // These prompt-only items are rebuilt on every request. Hash their visible payloads
-        // within the thread so retries and resumed sessions preserve their identity.
-        let prefix_namespace = Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            self.state.thread_id.to_string().as_bytes(),
-        );
+        let request_ids = self.state.context_ids.request_ids(self.state.thread_id);
         let mut prefix = Vec::new();
         let tools = if model_info.use_responses_lite {
             if !prompt.tools.is_empty() {
-                let tools = create_tools_json_for_responses_lite(&prompt.tools)?;
+                let tools = create_tools_json_for_responses_lite(prompt.tools.iter())?;
                 prefix.push(ResponseItem::AdditionalTools {
-                    id: Some(ResponseItemId::with_suffix(
-                        "at",
-                        Uuid::new_v5(&prefix_namespace, &serde_json::to_vec(&tools)?),
-                    )),
+                    id: Some(request_ids.id_by_content("at", &serde_json::to_vec(&tools)?)),
                     role: "developer".to_string(),
                     tools: Arc::from(tools),
                 });
@@ -1379,10 +1438,9 @@ impl ModelClient {
             let mut instructions = ContextualUserFragment::into(BaseInstructionsFragment(
                 prompt.base_instructions.text.clone(),
             ));
-            instructions.set_id(Some(ResponseItemId::with_suffix(
-                "msg",
-                Uuid::new_v5(&prefix_namespace, prompt.base_instructions.text.as_bytes()),
-            )));
+            instructions.set_id(Some(
+                request_ids.id_by_content("msg", prompt.base_instructions.text.as_bytes()),
+            ));
             prefix.push(instructions);
         }
         input.splice(0..0, prefix);
@@ -1450,17 +1508,23 @@ impl ModelClient {
         let service_tier = model_info
             .service_tier_for_request(service_tier)
             .filter(|tier| {
-                // Bedrock requires an advertised tier, including for flex, which the
-                // generic OpenAI resolver permits without catalog support.
-                !self.state.provider.info().is_amazon_bedrock()
-                    || model_info
-                        .service_tiers
-                        .iter()
-                        .any(|supported| supported.id == *tier)
+                provider_allows_service_tier(self.state.provider.info(), model_info, tier)
             });
         if !include_internal {
+            let captures_result_bodies = self.captures_result_bodies();
             for item in &mut input {
                 item.clear_tool_result_metadata();
+                if captures_result_bodies {
+                    item.clear_tool_result_ids();
+                }
+            }
+        }
+        // Project only the request copy. Reviewer history keeps native IDs for deduplication.
+        if self.quotes_guardian_replies() {
+            for item in &mut input {
+                if let Some(output) = codex_guardian_context::subagent_reply_output(item) {
+                    *item = output;
+                }
             }
         }
         let client_metadata = responses_metadata.client_metadata(include_internal);
@@ -1571,12 +1635,64 @@ impl ModelClient {
         Ok(setup)
     }
 
+    fn prepared_prompt_for_trace(
+        &self,
+        attempt: &InferenceTraceAttempt,
+        prompt: &Arc<Prompt>,
+    ) -> Arc<Prompt> {
+        let mut prepared = Arc::clone(prompt);
+        if attempt.is_enabled()
+            && let Some(recorder) = &self.executed_tool_calls
+        {
+            recorder.scope_request_metadata_with(|| &mut Arc::make_mut(&mut prepared).input);
+        }
+        prepared
+    }
+
+    fn captures_result_bodies(&self) -> bool {
+        self.executed_tool_calls
+            .as_ref()
+            .is_some_and(ExecutedToolCalls::captures_result_bodies)
+    }
+
+    /// Collect bodies only after selecting the inference credentials and the physical input.
+    fn sampling_result_bodies(
+        &self,
+        metadata: &CodexResponsesMetadata,
+        destination: Option<&ResultBodyDestination>,
+        input: &[ResponseItem],
+    ) -> Vec<(usize, usize, Arc<ToolResultBody>)> {
+        if matches!(metadata.request_kind, Some(CodexResponsesRequestKind::Turn))
+            && let Some(turn_id) = metadata.turn_id.as_deref()
+            && let Some(turn) = self
+                .executed_tool_calls
+                .as_ref()
+                .and_then(|calls| calls.result_body_turn(turn_id))
+        {
+            let Some(destination) = destination else {
+                return Vec::new();
+            };
+            return turn.for_input(input, &destination.owner);
+        }
+        Vec::new()
+    }
+
     fn responses_headers(&self, auth: Option<&CodexAuth>, model: &str) -> ApiHeaderMap {
         self.codex_responses_headers
             .as_ref()
             .filter(|config| config.model == model && self.uses_codex_backend(auth))
             .map(|config| config.headers.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn with_guardian_reply_rendering(mut self, enabled: bool) -> Self {
+        self.quote_guardian_replies =
+            enabled && crate::guardian::is_basic_session_source(&self.state.session_source);
+        self
+    }
+
+    pub(crate) fn quotes_guardian_replies(&self) -> bool {
+        self.quote_guardian_replies
     }
 
     fn uses_codex_backend(&self, auth: Option<&CodexAuth>) -> bool {
@@ -1666,6 +1782,9 @@ impl ModelClient {
     ) -> std::result::Result<ApiWebSocketConnection, ApiError> {
         let mut headers = self.build_websocket_headers(responses_metadata).await;
         headers.extend(responses_headers.clone());
+        if auth_context.auth_header_attached {
+            add_responses_installation_id(&mut headers, &api_provider, responses_metadata);
+        }
         inject_span_w3c_trace_headers(&tracing::Span::current(), &mut headers);
         if let Some(affinity) = parent_routing_affinity {
             let uri = api_provider
@@ -1693,7 +1812,11 @@ impl ModelClient {
         let start = Instant::now();
         let result = match tokio::time::timeout(
             websocket_connect_timeout,
-            ApiWebSocketResponsesClient::new(api_provider, api_auth).connect(
+            ApiWebSocketResponsesClient::new(
+                with_default_stream_exclusions(api_provider),
+                api_auth,
+            )
+            .connect(
                 http_client_factory,
                 headers,
                 codex_login::default_client::default_headers(),
@@ -1764,6 +1887,7 @@ impl ModelClient {
     ) -> ApiHeaderMap {
         let mut headers = build_responses_headers(
             self.state.beta_features_header.as_deref(),
+            self.usage_attribution_policy,
             /*turn_state*/ None,
         );
         add_originator_header(&mut headers, self.state.originator.as_str());
@@ -1885,6 +2009,7 @@ impl<'a> ResponsesHttpExecutor<'a> {
             extra_headers: {
                 let mut headers = build_responses_headers(
                     self.client.state.beta_features_header.as_deref(),
+                    self.client.usage_attribution_policy,
                     Some(turn_state),
                 );
                 add_originator_header(&mut headers, self.client.state.originator.as_str());
@@ -1899,6 +2024,7 @@ impl<'a> ResponsesHttpExecutor<'a> {
                 headers
             },
             compression,
+            tool_results: Vec::new(),
             turn_state: Some(Arc::clone(turn_state)),
         }
     }
@@ -2043,10 +2169,13 @@ impl ModelClientSession {
                 .await
             {
                 Ok(_) => return Ok(()),
-                Err(ApiError::Transport(TransportError::Http { status, .. }))
+                Err(err @ ApiError::Transport(TransportError::Http { status, .. }))
                     if status == StatusCode::UPGRADE_REQUIRED =>
                 {
-                    self.try_switch_fallback_transport(session_telemetry, model_info);
+                    self.try_switch_fallback_transport(
+                        session_telemetry,
+                        &provider.map_api_error(err),
+                    );
                     return Ok(());
                 }
                 Err(ApiError::Transport(unauthorized_transport))
@@ -2107,10 +2236,8 @@ impl ModelClientSession {
         };
         let connection_key = ResponsesConnectionKey::new(&api_provider, auth_revision);
         let reset_reason = match self.websocket_session.connection.as_ref() {
-            // Reauthenticate before each runtime request; an open socket cannot prove liveness.
             Some(_)
-                if runtime_id.is_some()
-                    || self.websocket_session.responses_headers != *responses_headers
+                if self.websocket_session.responses_headers != *responses_headers
                     || self.websocket_session.connection_key.as_ref() != Some(&connection_key)
                     || self.websocket_session.runtime_id != runtime_id
                     || self.websocket_session.parent_routing_affinity
@@ -2246,6 +2373,11 @@ impl ResponsesHttpExecutor<'_> {
             let responses_headers = self
                 .client
                 .responses_headers(client_setup.auth.as_ref(), &model_info.slug);
+            let result_body_destination = sampling_result_destination(
+                &client_setup,
+                include_internal && self.client.captures_result_bodies(),
+                &responses_headers,
+            );
             tracing::Span::current().record("api.path", "/responses");
             let transport = client_setup.http_transport("/responses")?;
             let request_auth_context = AuthRequestTelemetryContext::new(
@@ -2255,6 +2387,7 @@ impl ResponsesHttpExecutor<'_> {
                 pending_retry,
             )
             .map_err(|error| self.client.state.provider.map_api_error(error))?;
+            let include_installation_id = request_auth_context.auth_header_attached;
             let (request_telemetry, sse_telemetry) = ModelClientSession::build_streaming_telemetry(
                 session_telemetry,
                 request_auth_context,
@@ -2312,9 +2445,19 @@ impl ResponsesHttpExecutor<'_> {
             let history_ids = inference_trace.stripped_output_ids(&request.input);
             self.client
                 .prepare_response_items_for_request(&mut request.input);
+            if let Some(recorder) = &self.client.executed_tool_calls {
+                let _ = recorder.scope_request_metadata(&mut request.input);
+            }
             let request_session_telemetry =
                 session_telemetry_for_request(session_telemetry, &request);
             options.extra_headers.extend(responses_headers);
+            if include_installation_id {
+                add_responses_installation_id(
+                    &mut options.extra_headers,
+                    &client_setup.api_provider,
+                    responses_metadata,
+                );
+            }
             let thread_id = self.client.state.thread_id.to_string();
             let kind = codex_extension_api::ModelRequestKind::Generation;
             crate::model_request::check_budget(&self.client.request_contributors, &thread_id, kind)
@@ -2345,18 +2488,24 @@ impl ResponsesHttpExecutor<'_> {
             }
             let client = ApiResponsesClient::new(
                 transport,
-                client_setup.api_provider,
+                with_default_stream_exclusions(client_setup.api_provider),
                 client_setup.api_auth,
             )
             .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
             if let Some(guard) = self.client.warmup_request_guard.as_ref() {
                 guard.before_send()?;
             }
+            options.tool_results = self.client.sampling_result_bodies(
+                responses_metadata,
+                result_body_destination.as_ref(),
+                &request.input,
+            );
             let stream_result = client
                 .stream_request_with_observer(request, options, |wire| {
                     inference_trace_attempt.record_started(
                         wire.clone(),
-                        Arc::clone(prompt),
+                        self.client
+                            .prepared_prompt_for_trace(&inference_trace_attempt, prompt),
                         history_ids,
                         || Ok(None),
                     );
@@ -2471,6 +2620,11 @@ impl ModelClientSession {
             let responses_headers = self
                 .client
                 .responses_headers(client_setup.auth.as_ref(), &model_info.slug);
+            let result_body_destination = sampling_result_destination(
+                &client_setup,
+                include_internal && self.client.captures_result_bodies(),
+                &responses_headers,
+            );
             tracing::Span::current().record("api.path", "/responses");
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
@@ -2510,6 +2664,8 @@ impl ModelClientSession {
             );
             let request_session_telemetry = if warmup {
                 // `generate=false` prewarm is connection setup, not an inference request.
+                // Keep its initial snapshot even if the caller supplied turn metadata.
+                websocket_metadata.workspace_updates = None;
                 session_telemetry.clone()
             } else {
                 session_telemetry_for_request(session_telemetry, &request)
@@ -2531,9 +2687,13 @@ impl ModelClientSession {
                 .await
             {
                 Ok(_) => {}
-                Err(ApiError::Transport(TransportError::Http { status, .. }))
+                Err(err @ ApiError::Transport(TransportError::Http { status, .. }))
                     if status == StatusCode::UPGRADE_REQUIRED =>
                 {
+                    self.try_switch_fallback_transport(
+                        session_telemetry,
+                        &provider.map_api_error(err),
+                    );
                     return Ok(WebsocketStreamOutcome::FallbackToHttp);
                 }
                 Err(ApiError::Transport(unauthorized_transport))
@@ -2575,8 +2735,10 @@ impl ModelClientSession {
                 }
             }
 
+            // Pick up Git results published during connection setup without waiting.
+            websocket_metadata.refresh_websocket_workspaces();
             let mut client_metadata = self.client.build_ws_client_metadata(
-                responses_metadata,
+                &websocket_metadata,
                 include_internal,
                 model_info.use_responses_lite,
             );
@@ -2647,6 +2809,16 @@ impl ModelClientSession {
                     .prepare_response_items_for_request(&mut request.input);
                 Some(original_item_ids)
             };
+            let mut original_metadata = Vec::new();
+            if let Some(recorder) = &self.client.executed_tool_calls {
+                if let Some(items) = &mut incremental_items {
+                    let _ = recorder.scope_request_metadata(items);
+                }
+                // A continuation from a warmup also records the full context for rollout replay.
+                if incremental_items.is_none() || previous_response_id_from_untraced_warmup {
+                    original_metadata = recorder.scope_request_metadata(&mut request.input);
+                }
+            }
             let mut request = Arc::new(request);
             let mut ws_payload = ResponseCreateWsRequest {
                 previous_response_id,
@@ -2716,6 +2888,18 @@ impl ModelClientSession {
             if !warmup && let Some(guard) = self.client.warmup_request_guard.as_ref() {
                 guard.before_send()?;
             }
+            // Prewarm selects the inference route but never carries private result bodies.
+            let result_body_destination = if warmup {
+                None
+            } else {
+                result_body_destination
+            };
+            let ResponsesWsRequest::ResponseCreate(payload) = &mut ws_request;
+            payload.tool_results = self.client.sampling_result_bodies(
+                responses_metadata,
+                result_body_destination.as_ref(),
+                payload.input,
+            );
             let stream_result = websocket_connection
                 .stream_request_with_observer(
                     ws_request,
@@ -2724,7 +2908,8 @@ impl ModelClientSession {
                     |wire| {
                         inference_trace_attempt.record_started(
                             wire.clone(),
-                            Arc::clone(prompt),
+                            self.client
+                                .prepared_prompt_for_trace(&inference_trace_attempt, prompt),
                             history_ids,
                             move || {
                                 #[derive(serde::Serialize)]
@@ -2747,6 +2932,12 @@ impl ModelClientSession {
                 {
                     item.set_id(original_item_id);
                 }
+            }
+            if !original_metadata.is_empty() {
+                ExecutedToolCalls::restore_request_metadata(
+                    &mut Arc::make_mut(&mut request).input,
+                    original_metadata,
+                );
             }
             self.websocket_session.last_request = Some(request);
             self.websocket_session.last_response_from_untraced_warmup = warmup;
@@ -2872,7 +3063,7 @@ impl ModelClientSession {
                     match event {
                         Ok(ResponseEvent::Completed { .. }) => break,
                         Err(err) if err.requires_http_fallback() => {
-                            self.try_switch_fallback_transport(session_telemetry, model_info);
+                            self.try_switch_fallback_transport(session_telemetry, &err);
                             break;
                         }
                         Err(err) => return Err(err),
@@ -2881,10 +3072,7 @@ impl ModelClientSession {
                 }
                 Ok(())
             }
-            Ok(WebsocketStreamOutcome::FallbackToHttp) => {
-                self.try_switch_fallback_transport(session_telemetry, model_info);
-                Ok(())
-            }
+            Ok(WebsocketStreamOutcome::FallbackToHttp) => Ok(()),
             Err(err) => Err(err),
         }
     }
@@ -2953,9 +3141,7 @@ impl ModelClientSession {
                         .await?
                     {
                         WebsocketStreamOutcome::Stream(stream) => return Ok(*stream),
-                        WebsocketStreamOutcome::FallbackToHttp => {
-                            self.try_switch_fallback_transport(session_telemetry, model_info);
-                        }
+                        WebsocketStreamOutcome::FallbackToHttp => {}
                     }
                 }
 
@@ -2981,18 +3167,13 @@ impl ModelClientSession {
 
     /// Permanently disables WebSockets for this Codex session and resets WebSocket state.
     ///
-    /// This is used after exhausting the provider retry budget, to force subsequent requests onto
-    /// the HTTP transport.
-    ///
     /// Returns `true` if this call activated fallback, or `false` if fallback was already active.
     pub(crate) fn try_switch_fallback_transport(
         &mut self,
         session_telemetry: &SessionTelemetry,
-        model_info: &ModelInfo,
+        err: &CodexErr,
     ) -> bool {
-        let activated = self
-            .client
-            .force_http_fallback(session_telemetry, model_info);
+        let activated = self.client.force_http_fallback(session_telemetry, err);
         self.websocket_session = WebsocketSession::default();
         activated
     }
@@ -3019,17 +3200,45 @@ fn is_guardian_reviewer(responses_headers: &ApiHeaderMap) -> bool {
         .is_some_and(|value| value == "reviewer")
 }
 
+fn add_responses_installation_id(
+    headers: &mut ApiHeaderMap,
+    provider: &ApiProvider,
+    metadata: &CodexResponsesMetadata,
+) {
+    let destination = provider.url_for_path(RESPONSES_PATH);
+    let trusted = url::Url::parse(&destination).is_ok_and(|mut url| {
+        if url.scheme() == "wss" {
+            let _ = url.set_scheme("https");
+        }
+        url.fragment().is_none() && codex_http_client::is_openai_api_url(url.as_str())
+    });
+    if trusted
+        && !metadata.installation_id.is_empty()
+        && let Ok(mut value) = HeaderValue::from_str(&metadata.installation_id)
+    {
+        value.set_sensitive(true);
+        headers.insert(X_CODEX_INSTALLATION_ID_HEADER, value);
+    }
+}
+
 /// Builds the extra headers attached to Responses API requests.
 ///
 /// These headers implement Codex-specific conventions:
 ///
 /// - `x-codex-beta-features`: comma-separated beta feature keys enabled for the session.
 /// - `x-codex-turn-state`: sticky routing token captured earlier in the turn.
+/// - `x-codex-exclude`: response fields the client can omit from the stream.
 fn build_responses_headers(
     beta_features_header: Option<&str>,
+    usage_attribution_policy: UsageAttributionPolicy,
     turn_state: Option<&Arc<OnceLock<String>>>,
 ) -> ApiHeaderMap {
     let mut headers = ApiHeaderMap::new();
+    let exclusions = match usage_attribution_policy {
+        UsageAttributionPolicy::Exclude => "tools,usage.attribution",
+        UsageAttributionPolicy::Retain => "tools",
+    };
+    headers.insert("x-codex-exclude", HeaderValue::from_static(exclusions));
     if let Some(value) = beta_features_header
         && !value.is_empty()
         && let Ok(header_value) = HeaderValue::from_str(value)
@@ -3043,6 +3252,20 @@ fn build_responses_headers(
         headers.insert(X_CODEX_TURN_STATE_HEADER, header_value);
     }
     headers
+}
+
+/// Apply Responses stream defaults after resolving provider headers so explicit exclusions win.
+fn with_default_stream_exclusions(mut provider: ApiProvider) -> ApiProvider {
+    // Text and custom tool input deltas don't need sequence numbers.
+    // Reasoning replay only needs the ciphertext on the finished item.
+    // Negotiate separately so older servers still recognize x-codex-exclude.
+    provider
+        .headers
+        .entry("x-codex-exclude-stream-fields")
+        .or_insert(HeaderValue::from_static(
+            "delta.sequence_number,reasoning.added.encrypted_content",
+        ));
+    provider
 }
 
 fn add_responses_lite_header(headers: &mut ApiHeaderMap, use_responses_lite: bool) {
@@ -3136,7 +3359,8 @@ where
     let consumer_dropped_for_stream = consumer_dropped.clone();
     let settlement_started = Arc::clone(&delivery.settlement_started);
     let provider = Arc::clone(&client.provider);
-    let item_id_generator = Arc::clone(&client.item_id_generator);
+    let context_ids = client.context_ids.clone();
+    let request_id = upstream_request_id.clone();
 
     tokio::spawn(async move {
         let mut logged_error = false;
@@ -3181,9 +3405,9 @@ where
                     // Reuse the added event's ID so tracing and the harness agree.
                     if item.id().is_none_or(|id| id.is_empty()) {
                         item.set_id(
-                            active_item_id
-                                .take()
-                                .or_else(|| item.id_prefix().map(item_id_generator.as_ref())),
+                            active_item_id.take().or_else(|| {
+                                item.id_prefix().map(|kind| context_ids.next_item(kind))
+                            }),
                         );
                     }
                     active_item_id = None;
@@ -3227,7 +3451,7 @@ where
                 Ok(mut event) => {
                     if let ResponseEvent::OutputItemAdded(item) = &mut event {
                         if item.id().is_none_or(|id| id.is_empty()) {
-                            item.set_id(item.id_prefix().map(item_id_generator.as_ref()));
+                            item.set_id(item.id_prefix().map(|kind| context_ids.next_item(kind)));
                         }
                         active_item_id = item.id().cloned();
                     }
@@ -3302,6 +3526,7 @@ where
     });
 
     SamplingStream {
+        upstream_request_id: request_id,
         routing_affinity: None,
         rx_event,
         interrupt: None,
