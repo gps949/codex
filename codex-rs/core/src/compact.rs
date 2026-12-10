@@ -937,17 +937,18 @@ fn build_compacted_history_with_limit(
             remaining = remaining.saturating_sub(tokens);
         }
     }
-    active.retain(items, &mut selected);
-    let mut history = Vec::new();
-    for mut message in selected.into_values() {
+    for message in selected.values_mut() {
         let exceeds_item_limit = crate::context_manager::estimate_item_token_count(&message.item)
             > MAX_PORTABLE_CONTEXT_ITEM_TOKENS as i64;
         bound_portable_context_item(&mut message.item, MAX_PORTABLE_CONTEXT_ITEM_TOKENS);
         if exceeds_item_limit && let Some(metadata) = &mut message.metadata {
             metadata.mark_retained_sources_incomplete();
         }
-        history.push(message);
     }
+    // Active input context (for example `<app>` additional_context) bypasses carryover budgets
+    // and must survive local compaction intact, matching remote compaction v2.
+    active.retain(items, &mut selected);
+    let mut history: Vec<_> = selected.into_values().collect();
 
     let summary_text = if summary_text.is_empty() {
         "(no summary available)".to_string()

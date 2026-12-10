@@ -84,6 +84,8 @@ pub(super) fn parse_failed_response(response: Option<Value>) -> ApiError {
                 retry_after: None,
             })
         }
+        Some("insufficient_quota" | "credit_balance_exhausted") => ApiError::QuotaExceeded,
+        Some("usage_not_included") => ApiError::UsageNotIncluded,
         Some("policy_capacity_unavailable") => ApiError::PolicyCapacityUnavailable {
             retry_after: retry_after_header,
         },

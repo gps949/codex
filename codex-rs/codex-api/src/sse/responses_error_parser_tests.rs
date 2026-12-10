@@ -45,3 +45,22 @@ fn test_try_parse_retry_delay_azure() {
     let delay = try_parse_retry_delay(&err);
     assert_eq!(delay, Some(Duration::from_secs(35)));
 }
+
+#[test]
+fn failed_response_classifies_type_only_entitlement_and_quota_errors() {
+    let usage_not_included = parse_failed_response(Some(serde_json::json!({
+        "error": {
+            "type": "usage_not_included",
+            "message": "limit reached"
+        }
+    })));
+    assert!(matches!(usage_not_included, ApiError::UsageNotIncluded));
+
+    let quota_exceeded = parse_failed_response(Some(serde_json::json!({
+        "error": {
+            "type": "insufficient_quota",
+            "message": "quota exceeded"
+        }
+    })));
+    assert!(matches!(quota_exceeded, ApiError::QuotaExceeded));
+}
