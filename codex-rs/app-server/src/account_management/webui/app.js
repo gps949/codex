@@ -156,7 +156,8 @@
     if (!credits) return null;
     if (credits.unlimited) return t("Unlimited");
     if (!credits.hasCredits) return includeNone ? t("None") : null;
-    const raw = typeof credits.balance === "string" ? credits.balance.trim() : "";
+    const raw =
+      typeof credits.balance === "string" ? credits.balance.trim() : "";
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed) && parsed > 0)
       return t("{count} credits", { count: Math.round(parsed) });
@@ -681,10 +682,7 @@
       const paidCredits = formatPaidCredits(account);
       if (paidCredits)
         availability.append(
-          element(
-            "small",
-            t("Paid credits: {value}", { value: paidCredits }),
-          ),
+          element("small", t("Paid credits: {value}", { value: paidCredits })),
         );
       const primary = element("td");
       primary.append(quota(account, "primary"));

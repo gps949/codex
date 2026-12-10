@@ -153,7 +153,7 @@ jobs:
       - name: Clippy on fork-touched crates
         if: steps.changes.outputs.rust_needed == 'true'
         working-directory: codex-rs
-        run: bash ../.github/scripts/run-fork-ci-command.sh clippy cargo clippy --tests -p codex-backend-client -p codex-login -p codex-config -p codex-history -p codex-model-provider -p codex-models-manager -p codex-core -p codex-cli -p codex-tui -p codex-app-server -p codex-app-server-transport -p codex-app-server-protocol -p codex-app-server-daemon -p codex-app-server-client -p codex-install-context -- -D warnings
+        run: bash ../.github/scripts/run-fork-ci-command.sh clippy cargo clippy --tests --no-deps -p codex-backend-client -p codex-login -p codex-config -p codex-history -p codex-model-provider -p codex-models-manager -p codex-core -p codex-cli -p codex-tui -p codex-app-server -p codex-app-server-transport -p codex-app-server-protocol -p codex-app-server-daemon -p codex-app-server-client -p codex-install-context -- -D warnings
 
       - name: Build test helper binaries
         if: steps.changes.outputs.rust_needed == 'true'
