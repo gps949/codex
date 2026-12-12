@@ -899,7 +899,7 @@ impl OutgoingMessageSender {
                     && entry.verification_owner.is_none()
                     && let Ok(response) = entry.request.response_from_result(result.clone())
                 {
-                    tracing::info!("<- response for {id:?}");
+                    tracing::info!("<- response: {response:?}");
                     if !matches!(response, ServerResponse::PermissionsRequestApproval { .. }) {
                         self.analytics_events_client
                             .track_server_response(completed_at_ms, response);
