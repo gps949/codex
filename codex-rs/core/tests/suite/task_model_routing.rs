@@ -23,12 +23,12 @@ use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ModelSelectionIntent;
-use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_image::data_url_from_bytes;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexBuilder;
@@ -777,9 +777,9 @@ async fn steering_a_simple_request_preserves_the_active_choice() -> Result<()> {
         SteerSubmission::Steered { turn_id }
     );
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: question.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &question,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "continue".into(),
                     RequestUserInputAnswer {
@@ -787,7 +787,7 @@ async fn steering_a_simple_request_preserves_the_active_choice() -> Result<()> {
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))

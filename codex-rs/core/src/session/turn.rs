@@ -906,7 +906,11 @@ pub(crate) async fn run_turn(
                 .instrument(trace_span!("run_turn.prepare_sampling_request_input"))
                 .await;
 
-            let Some((output, notifications, sampled_step)) = run_sampling_request(
+            let Some(CompletedSamplingRequest {
+                result: output,
+                notify_messages: notifications,
+                step_context: sampled_step,
+            }) = run_sampling_request(
                 Arc::clone(&sess),
                 Arc::clone(&step_context),
                 Arc::clone(&turn_context.extension_data),
@@ -2465,6 +2469,12 @@ impl SamplingInput {
     }
 }
 
+struct CompletedSamplingRequest {
+    result: SamplingRequestResult,
+    notify_messages: Vec<String>,
+    step_context: Arc<StepContext>,
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(deprecated)]
 #[instrument(level = "trace",
@@ -2486,7 +2496,7 @@ async fn run_sampling_request(
     input: SamplingInput,
     unfinished_plan_id: &mut Option<String>,
     cancellation_token: CancellationToken,
-) -> CodexResult<Option<(SamplingRequestResult, Vec<String>, Arc<StepContext>)>> {
+) -> CodexResult<Option<CompletedSamplingRequest>> {
     let mut step_context = step_context;
     let mut turn_context = Arc::clone(&step_context.turn);
     let preempt = step_context.preempt.clone().unwrap_or_default();
@@ -2532,8 +2542,8 @@ async fn run_sampling_request(
             tokio::select! {
                 biased;
                 _ = cancellation_token.cancelled() => return Err(CodexErr::TurnAborted),
-                _ = preempt.cancelled() => return Ok(Some((
-                    SamplingRequestResult {
+                _ = preempt.cancelled() => return Ok(Some(CompletedSamplingRequest {
+                    result: SamplingRequestResult {
                         needs_follow_up: true,
                         worker_self_stop: false,
                         mailbox_preempted: false,
@@ -2541,7 +2551,7 @@ async fn run_sampling_request(
                     },
                     notify_messages,
                     step_context,
-                ))),
+                })),
                 value = $future => value,
             }
         };
@@ -2806,7 +2816,11 @@ async fn run_sampling_request(
         }
         let err = match result {
             Ok(output) => {
-                return Ok(Some((output, notify_messages, step_context)));
+                return Ok(Some(CompletedSamplingRequest {
+                    result: output,
+                    notify_messages,
+                    step_context,
+                }));
             }
             Err(err) => {
                 if matches!(err.details(), CodexErrorDetails::ContextWindowExceeded) {
@@ -3292,8 +3306,8 @@ async fn run_sampling_request(
         // Recover typed errors (including filter guidance) before handing queued mail back
         // to the turn loop. Terminal errors and exhausted retries must still propagate.
         if preempt.is_cancelled() || (draining_for_mailbox && matches!(retry, Ok(Ok(())))) {
-            return Ok(Some((
-                SamplingRequestResult {
+            return Ok(Some(CompletedSamplingRequest {
+                result: SamplingRequestResult {
                     needs_follow_up: true,
                     worker_self_stop: false,
                     mailbox_preempted: draining_for_mailbox,
@@ -3301,7 +3315,7 @@ async fn run_sampling_request(
                 },
                 notify_messages,
                 step_context,
-            )));
+            }));
         }
         retry??;
         turn_context.turn_timing_state.record_sampling_retry();

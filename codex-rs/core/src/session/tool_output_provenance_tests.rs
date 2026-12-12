@@ -77,7 +77,8 @@ async fn metadata_bearing_tool_output_keeps_sampling_account_and_existing_metada
         }),
     };
     let mut outputs = futures::stream::iter([Ok(envelope)]);
-    drain_in_flight(&mut outputs, Arc::clone(&session), &step).await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    drain_in_flight(&mut outputs, Arc::clone(&session), &step, &cancellation).await;
     let history = session.clone_history().await;
     let recorded = history.annotated_items().iter().find(|envelope| {
         matches!(&envelope.item, ResponseItem::FunctionCallOutput { call_id: Some(id), .. } if id == "owned-tool-output")

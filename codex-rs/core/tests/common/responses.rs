@@ -1164,7 +1164,7 @@ pub async fn mount_response_handler(
     requests
 }
 
-fn base_mock(matcher: impl Match + 'static) -> (MockBuilder, ResponseMock) {
+pub fn base_mock(matcher: impl Match + 'static) -> (MockBuilder, ResponseMock) {
     let response_mock = ResponseMock {
         requests: Arc::default(),
         request_log_updated: Arc::default(),

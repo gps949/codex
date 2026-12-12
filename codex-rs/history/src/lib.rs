@@ -458,7 +458,11 @@ impl Borrow<ResponseItem> for ResponseItemEnvelope {
 }
 
 /// Persisted rollout item used by core history and rollout storage.
+///
+/// `ResponseItem` is the common case and already carries the account-pool provenance
+/// alongside the model item. Boxing it would allocate on every rollout write.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum RolloutItem {
     SessionMeta(Box<SessionMetaLine>),
     /// Complete dynamic-tool catalog for subsequent model steps, including an empty catalog.
