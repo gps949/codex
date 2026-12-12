@@ -155,9 +155,8 @@ fn select_default_returns_none_when_only_ineligible_models_exist() {
 fn bundled_catalog_selects_picker_default_chatgpt_capable_model() {
     let catalog = warmup_models_catalog(/*preferred*/ None);
     let selected = select_warmup_model(&catalog, /*preferred_slug*/ None).expect("bundled model");
-    // Picker default is the list-visible capable slug with the best priority (gpt-6.3-astra),
-    // not the cheapest hidden-upgrade successor (terra) and not gpt-5.2.
-    assert_eq!(selected.slug, "gpt-6.3-astra");
+    // Standby warmup spends the affordable list model, not the picker default.
+    assert_eq!(selected.slug, "gpt-6-luna");
     assert_eq!(
         warmup_supported_effort(&selected),
         Some(ReasoningEffort::Low)
@@ -168,19 +167,34 @@ fn bundled_catalog_selects_picker_default_chatgpt_capable_model() {
 fn bundled_catalog_skips_reserve_and_chatgpt_unsupported_warmup_models() {
     let catalog = warmup_models_catalog(/*preferred*/ None);
     let selected = select_warmup_model(&catalog, /*preferred_slug*/ None).expect("bundled model");
-    assert_ne!(selected.slug, "gpt-5.6-luna");
+    assert_eq!(selected.slug, "gpt-6-luna");
+    assert_ne!(selected.slug, "gpt-reserve");
     assert_ne!(selected.slug, "gpt-5.2");
     assert_ne!(selected.slug, "gpt-5.5");
-    assert!(
-        !selected.slug.contains("luna"),
-        "warmup must not pick a Luna/reserve model: {}",
-        selected.slug
-    );
 }
 
 #[test]
 fn select_warmup_model_prefers_capable_session_slug() {
-    let catalog = warmup_models_catalog(/*preferred*/ None);
+    let catalog = ModelsResponse {
+        models: vec![
+            model(
+                "gpt-6.3-astra",
+                /*priority*/ 1,
+                ModelVisibility::List,
+                None,
+                &[ReasoningEffort::Low],
+                None,
+            ),
+            model(
+                "gpt-5.6-sol",
+                /*priority*/ 9,
+                ModelVisibility::List,
+                None,
+                &[ReasoningEffort::Low],
+                None,
+            ),
+        ],
+    };
     let selected =
         select_warmup_model(&catalog, Some("gpt-5.6-sol")).expect("session model should win");
     assert_eq!(selected.slug, "gpt-5.6-sol");
@@ -189,9 +203,9 @@ fn select_warmup_model_prefers_capable_session_slug() {
 #[test]
 fn select_warmup_model_ignores_reserve_session_slug() {
     let catalog = warmup_models_catalog(/*preferred*/ None);
-    let selected = select_warmup_model(&catalog, Some("gpt-5.6-luna")).expect("fallback");
-    assert_ne!(selected.slug, "gpt-5.6-luna");
-    assert_eq!(selected.slug, "gpt-6.3-astra");
+    let selected = select_warmup_model(&catalog, Some("gpt-reserve")).expect("fallback");
+    assert_ne!(selected.slug, "gpt-reserve");
+    assert_eq!(selected.slug, "gpt-6-luna");
 }
 
 #[test]
@@ -200,7 +214,7 @@ fn select_warmup_model_ignores_chatgpt_unsupported_session_slug() {
     let selected = select_warmup_model(&catalog, Some("gpt-5.2")).expect("fallback");
     assert_ne!(selected.slug, "gpt-5.2");
     assert_ne!(selected.slug, "gpt-5.5");
-    assert_eq!(selected.slug, "gpt-6.3-astra");
+    assert_eq!(selected.slug, "gpt-6-luna");
 }
 
 #[test]
@@ -240,10 +254,11 @@ fn select_warmup_models_ignores_unknown_session_slug() {
 fn select_warmup_models_keeps_session_and_catalog_default() {
     let catalog = warmup_models_catalog(/*preferred*/ None);
     let selected = select_warmup_models(&catalog, Some("gpt-5.6-sol"));
-    assert_eq!(selected[0].slug, "gpt-5.6-sol");
-    assert_eq!(selected[1].slug, "gpt-6.3-astra");
+    assert_eq!(selected[0].slug, "gpt-6-luna");
+    assert_eq!(selected[1].slug, "gpt-5.6-sol");
+    assert!(selected.iter().any(|model| model.slug == "gpt-6.3-astra"));
     assert!(selected.iter().all(|model| {
-        model.slug != "gpt-5.2" && model.slug != "gpt-5.5" && !model.slug.contains("luna")
+        model.slug != "gpt-5.2" && model.slug != "gpt-5.5" && model.slug != "gpt-reserve"
     }));
 }
 

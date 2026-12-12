@@ -10,9 +10,14 @@
 //! a ChatGPT-usable allowlist — `/models` still lists gpt-5.2.
 //!
 //! Candidates, in order, all from one catalog:
-//! 1. The live session slug, only when that exact catalog entry is warmup-capable.
-//! 2. The lowest-`priority` list-visible capable model (the picker default).
-//! 3. The next lowest-priority capable list model, used only if the API rejects #1/#2.
+//! 1. `gpt-6-luna` when that list-visible entry is warmup-capable. Standby warmup
+//!    should spend the ordinary affordable model, at its lowest effort.
+//! 2. The live session slug, only when that exact catalog entry is warmup-capable.
+//! 3. The lowest-`priority` list-visible capable model (the picker default), used
+//!    when Luna is absent or the API rejects an earlier slug.
+//!
+//! `gpt-reserve` is the exhausted-quota route and does not start the primary 5h
+//! window. Ordinary Luna slugs are not that route.
 //!
 //! Effort uses the lowest level advertised by the selected model. Standby maintenance
 //! should not inherit an expensive reasoning setting from the user's real work.
@@ -23,6 +28,9 @@ use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 
+/// Current list-visible model described as the fast, affordable Codex slug.
+const AFFORDABLE_WARMUP_SLUG: &str = "gpt-6-luna";
+
 /// Resolve a fallback catalog when no `ModelsManager` snapshot is available.
 /// Prefer a live/config catalog, else the bundled `models.json`.
 pub fn warmup_models_catalog(preferred: Option<&ModelsResponse>) -> ModelsResponse {
@@ -32,7 +40,7 @@ pub fn warmup_models_catalog(preferred: Option<&ModelsResponse>) -> ModelsRespon
     crate::bundled_models_response().unwrap_or_else(|_| ModelsResponse::default())
 }
 
-/// Select a warmup-capable model, preferring the session slug when it can start the 5h window.
+/// Select a warmup-capable model, preferring the affordable Luna slug when the catalog has it.
 pub fn select_warmup_model(
     catalog: &ModelsResponse,
     preferred_slug: Option<&str>,
@@ -52,11 +60,15 @@ pub fn select_warmup_models(
     preferred_slug: Option<&str>,
 ) -> Vec<ModelInfo> {
     let mut selected = Vec::new();
+    if let Some(model) = affordable_warmup_model(catalog) {
+        selected.push(model);
+    }
     if let Some(slug) = preferred_slug.filter(|slug| !slug.is_empty())
         && let Some(model) = catalog
             .models
             .iter()
             .find(|model| model.slug == slug && is_warmup_capable(model))
+        && selected.iter().all(|existing| existing.slug != model.slug)
     {
         selected.push(model.clone());
     }
@@ -88,6 +100,14 @@ pub fn is_unusable_warmup_model_error(error: &str) -> bool {
         || error.contains("unknown model")
         || error.contains("does not exist")
         || error.contains("is not supported")
+}
+
+fn affordable_warmup_model(catalog: &ModelsResponse) -> Option<ModelInfo> {
+    catalog
+        .models
+        .iter()
+        .find(|model| model.slug == AFFORDABLE_WARMUP_SLUG && is_warmup_eligible(model))
+        .cloned()
 }
 
 /// Select the catalog picker-default warmup-capable model.
@@ -165,7 +185,7 @@ fn is_warmup_capable(model: &ModelInfo) -> bool {
 
 fn is_review_or_reserve_slug(slug: &str) -> bool {
     let slug = slug.to_ascii_lowercase();
-    slug.contains("luna") || slug.contains("auto-review") || slug.contains("guardian")
+    slug == "gpt-reserve" || slug.contains("auto-review") || slug.contains("guardian")
 }
 
 /// Slugs ChatGPT Codex rejects with `not supported when using Codex with a ChatGPT account`.

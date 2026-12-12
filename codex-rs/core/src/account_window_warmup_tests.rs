@@ -65,9 +65,11 @@ fn catalog_driven_warmup_selection_is_available_to_core() {
         !model.slug.is_empty(),
         "warmup model slug must come from the official catalog"
     );
+    assert_eq!(model.slug, "gpt-6-luna");
+    assert_eq!(effort, codex_protocol::openai_models::ReasoningEffort::Low);
     assert_ne!(model.slug, "gpt-5.2");
     assert_ne!(model.slug, "gpt-5.5");
-    assert!(!model.slug.contains("luna"));
+    assert_ne!(model.slug, "gpt-reserve");
     assert_ne!(
         effort,
         codex_protocol::openai_models::ReasoningEffort::Minimal,
@@ -439,13 +441,10 @@ async fn warmup_posts_chatgpt_capable_model_with_process_originator() -> anyhow:
         .expect("warmup responses POST");
     let body: serde_json::Value = serde_json::from_slice(&warmup.body)?;
     let model = body["model"].as_str().expect("model");
-    assert_ne!(model, "gpt-5.6-luna");
+    assert_eq!(model, "gpt-6-luna");
+    assert_ne!(model, "gpt-reserve");
     assert_ne!(model, "gpt-5.2");
     assert_ne!(model, "gpt-5.5");
-    assert!(
-        !model.contains("luna"),
-        "warmup must not send a Luna/reserve model: {model}"
-    );
     let originator = warmup
         .headers
         .get("originator")
@@ -516,7 +515,7 @@ async fn warmup_posts_code_mode_tools_for_session_sol() -> anyhow::Result<()> {
         .find(|request| request.url.path().ends_with("/responses"))
         .expect("warmup responses POST");
     let body: serde_json::Value = serde_json::from_slice(&warmup.body)?;
-    assert_eq!(body["model"].as_str(), Some("gpt-5.6-sol"));
+    assert_eq!(body["model"].as_str(), Some("gpt-6-luna"));
     let tool_names = warmup_request_tool_names(&body);
     assert!(
         tool_names.iter().any(|name| name == "exec"),
@@ -587,7 +586,7 @@ async fn warmup_posts_session_model_when_chatgpt_capable() -> anyhow::Result<()>
         .find(|request| request.url.path().ends_with("/responses"))
         .expect("warmup responses POST");
     let body: serde_json::Value = serde_json::from_slice(&warmup.body)?;
-    assert_eq!(body["model"].as_str(), Some("gpt-5.6-sol"));
+    assert_eq!(body["model"].as_str(), Some("gpt-6-luna"));
     assert_eq!(body["reasoning"]["effort"].as_str(), Some("low"));
     Ok(())
 }
@@ -662,10 +661,11 @@ async fn warmup_does_not_post_unknown_session_slug() -> anyhow::Result<()> {
         .expect("warmup responses POST");
     let body: serde_json::Value = serde_json::from_slice(&warmup.body)?;
     let model = body["model"].as_str().expect("model");
+    assert_eq!(model, "gpt-6-luna");
     assert_ne!(model, "does-not-exist");
     assert_ne!(model, "gpt-5.2");
     assert_ne!(model, "gpt-5.5");
-    assert!(!model.contains("luna"));
+    assert_ne!(model, "gpt-reserve");
     Ok(())
 }
 
@@ -701,11 +701,11 @@ async fn warmup_retries_catalog_default_after_unusable_model_error() -> anyhow::
         })
         .collect();
     let bundled = codex_models_manager::bundled_models_response().expect("bundled catalog");
-    let catalog_default = codex_models_manager::select_warmup_models(&bundled, Some("gpt-5.6-sol"))
-        .get(1)
-        .map(|model| model.slug.clone())
-        .expect("catalog default after the session model");
-    assert_eq!(models, vec!["gpt-5.6-sol".to_string(), catalog_default]);
+    let candidates = codex_models_manager::select_warmup_models(&bundled, Some("gpt-5.6-sol"));
+    assert_eq!(
+        models,
+        vec![candidates[0].slug.clone(), candidates[1].slug.clone(),]
+    );
     assert_eq!(
         warmup_outcome(&fixture.pool, &fixture.profile_id),
         WindowWarmupOutcome::Succeeded
