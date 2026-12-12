@@ -1043,7 +1043,7 @@ async fn run_concurrent_reset_credit_case(
         .mount(&server).await;
     let responses = {
         let reset_applied = std::sync::Arc::clone(&reset_applied);
-        let (mock, response_mock) = responses::base_mock();
+        let (mock, response_mock) = responses::base_mock(wiremock::matchers::any());
         mock.respond_with(move |_: &wiremock::Request| {
             if reset_applied.load(std::sync::atomic::Ordering::SeqCst) {
                 response_templates.last().expect("templates").clone()

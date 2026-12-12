@@ -233,6 +233,7 @@ impl NativeAccountManager {
         let turn = Turn {
             root_turn_id: Some(menu.turn_id.clone()),
             id: menu.turn_id.clone(),
+            client_turn_id: None,
             items: vec![],
             items_view: TurnItemsView::NotLoaded,
             status: TurnStatus::InProgress,

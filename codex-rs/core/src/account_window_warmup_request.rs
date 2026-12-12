@@ -124,6 +124,7 @@ fn warmup_tool_specs(model_info: &ModelInfo) -> Arc<[ToolSpec]> {
                         codex_code_mode::DeferredToolDiscovery::Catalog,
                         /*incremental_exec_enabled*/ false,
                         catalog_format,
+                        codex_code_mode::SchemaComposition::Legacy,
                         model_messages.code_mode(),
                     )
                     .0,

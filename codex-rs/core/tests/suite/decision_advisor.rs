@@ -99,6 +99,7 @@ async fn discover(
         tools:vec![DynamicToolNamespaceTool::Function(DynamicToolFunctionSpec {
             name:tool.into(),description:description.into(),
             input_schema:json!({"type":"object","properties":{},"additionalProperties":false}),
+            output_schema: None,
             defer_loading:true,
         })],
     })).collect();
@@ -199,7 +200,7 @@ async fn decision_advisor_tool_search_applies_off_rank_off_without_restarting_th
         ("advisor_code", "source_search", "Find and inspect code repositories"),
     ].into_iter().map(|(name, tool, description)| DynamicToolSpec::Namespace(DynamicToolNamespaceSpec {
         name: name.into(), description: description.into(), tools: vec![DynamicToolNamespaceTool::Function(DynamicToolFunctionSpec {
-            name: tool.into(), description: description.into(), input_schema: json!({"type":"object","properties":{},"additionalProperties":false}), defer_loading: true,
+            name: tool.into(), description: description.into(), input_schema: json!({"type":"object","properties":{},"additionalProperties":false}), output_schema: None, defer_loading: true,
         })],
     })).collect();
     let thread = test

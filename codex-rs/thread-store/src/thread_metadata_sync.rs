@@ -745,6 +745,7 @@ mod tests {
                 TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     trace_id: None,
                     started_at: None,
@@ -772,6 +773,7 @@ mod tests {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
                     model_selection_intent: None,
+                    spawn_environment_ids: None,
                     spawn_service_tier_override: None,
                     disabled_plugin_ids: Vec::new(),
                     guardian_retention: None,
