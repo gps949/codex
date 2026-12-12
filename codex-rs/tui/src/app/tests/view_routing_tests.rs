@@ -374,6 +374,7 @@ async fn parked_editors_apply_account_updates_only_to_compatible_providers() -> 
         reason: None,
         auth_mode: Some(codex_app_server_protocol::AuthMode::Chatgpt),
         plan_type: Some(PlanType::Plus),
+        account_pool: None,
     });
     app.handle_app_server_event(
         &server,
@@ -713,6 +714,7 @@ async fn parked_editors_revalidate_account_and_app_changes_on_their_backend() ->
         reason: None,
         auth_mode: Some(codex_app_server_protocol::AuthMode::Chatgpt),
         plan_type: Some(codex_protocol::account::PlanType::Plus),
+        account_pool: None,
     });
     app.handle_app_server_event(&server, event(account.clone()))
         .await;

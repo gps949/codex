@@ -904,6 +904,7 @@ async fn pending_dot_open_respects_escape_and_account_changes() -> Result<()> {
                 AccountUpdatedNotification {
                     auth_mode: Some(AuthMode::Chatgpt),
                     plan_type: None,
+                    account_pool: None,
                     reason,
                 },
             ))),
