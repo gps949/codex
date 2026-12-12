@@ -184,6 +184,7 @@ pub(crate) async fn complete_mobile_slash_turn(
     let in_progress_turn = Turn {
         root_turn_id: Some(turn_id.clone()),
         id: turn_id.clone(),
+        client_turn_id: None,
         items: vec![],
         items_view: TurnItemsView::NotLoaded,
         error: None,
@@ -245,6 +246,7 @@ pub(crate) async fn complete_mobile_slash_turn(
     let completed_turn = Turn {
         root_turn_id: Some(turn_id.clone()),
         id: turn_id.clone(),
+        client_turn_id: None,
         items: vec![agent_item.clone()],
         items_view: TurnItemsView::Summary,
         error: None,

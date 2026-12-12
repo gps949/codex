@@ -195,15 +195,22 @@ impl App {
     }
 
     pub(super) fn sync_reset_credit_operation(&mut self) {
-        self.chat_widget.set_pending_reset_credit_operation(
+        // `chat_widget` is reached through `ThreadViews`, so a method call borrows
+        // the whole app. Read the journal first, then update the selected view.
+        let operation = {
+            let widget = &self.thread_views.current().chat_widget;
             self.reset_credit_operations
                 .pending
                 .iter()
-                .find(|operation| self.chat_widget.reset_credit_owner_matches(operation))
+                .find(|operation| widget.reset_credit_owner_matches(operation))
                 .or_else(|| self.reset_credit_operations.pending.first())
-                .cloned(),
-            self.reset_credit_operations.persistence_error.clone(),
-        );
+                .cloned()
+        };
+        let persistence_error = self.reset_credit_operations.persistence_error.clone();
+        self.thread_views
+            .current_mut()
+            .chat_widget
+            .set_pending_reset_credit_operation(operation, persistence_error);
     }
 
     pub(super) fn observe_reset_credit_read(&mut self, response: &GetAccountRateLimitsResponse) {

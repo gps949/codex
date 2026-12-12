@@ -613,6 +613,7 @@ async fn real_turn_barrier_uses_shared_gate_and_completes_native_menu_before_for
             turn: Turn {
                 root_turn_id: None,
                 id: "real-turn".into(),
+                client_turn_id: None,
                 items: vec![],
                 items_view: TurnItemsView::NotLoaded,
                 status: TurnStatus::InProgress,
