@@ -111,12 +111,12 @@ jobs:
             link_jobs: "1"
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-            compile_jobs: "4"
-            link_jobs: "2"
+            compile_jobs: "2"
+            link_jobs: "1"
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
-            compile_jobs: "4"
-            link_jobs: "2"
+            compile_jobs: "2"
+            link_jobs: "1"
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             compile_jobs: "4"
