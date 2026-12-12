@@ -298,9 +298,9 @@ impl ToolSearchHandler {
             self.search_infos.get(id).is_some_and(|info| {
                 !model_only
                     || info.entry.tool_names().all(|name| {
-                        router.registered_tool(&name).is_some_and(|tool| {
-                            tool.exposure == ToolExposure::DeferredModelOnly
-                        })
+                        router
+                            .registered_tool(&name)
+                            .is_some_and(|tool| tool.exposure == ToolExposure::DeferredModelOnly)
                     })
             })
         };
