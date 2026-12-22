@@ -44,6 +44,10 @@ impl FrozenAccountInventory {
                 language.text("By remaining quota", "按剩余额度")
             }
         };
+        let strategy = self
+            .rotation_strategy()
+            .map(strategy_name)
+            .unwrap_or(language.text("Strategy unavailable", "策略不可用"));
         match page {
             MenuPage::Quick(page) => {
                 let page = page.min(self.quick_pages() - 1);
@@ -86,10 +90,6 @@ impl FrozenAccountInventory {
                         choice(&label, description, action)
                     })
                     .collect::<Vec<_>>();
-                let strategy = self
-                    .rotation_strategy()
-                    .map(strategy_name)
-                    .unwrap_or(language.text("Strategy unavailable", "策略不可用"));
                 let selection = if self.accounts.iter().any(|account| {
                     account.current && matches!(account.detail, AccountDetail::Api { .. })
                 }) {
@@ -112,17 +112,20 @@ impl FrozenAccountInventory {
                         ),
                         MenuAction::Automatic,
                     ),
-                    nav(
-                        language.text("Strategy", "轮换策略"),
-                        strategy.into(),
-                        MenuPage::Strategy(MenuOrigin::Quick(page)),
+                    choice(
+                        language.text("Refresh this page", "刷新本页"),
+                        language.text(
+                            "Check only these subscriptions; no reset credit is used",
+                            "仅查询本页订阅账号；不会使用重置券",
+                        ),
+                        MenuAction::Execute(MenuOperation::RefreshQuick(page)),
                     ),
                     nav(
                         language.text("More", "更多"),
                         language
                             .text(
-                                "Pages, quota refresh and full management",
-                                "翻页、刷新额度与完整管理",
+                                "Pages, rotation strategy and full management",
+                                "翻页、轮换策略与完整管理",
                             )
                             .into(),
                         MenuPage::QuickOptions(page),
@@ -156,13 +159,10 @@ impl FrozenAccountInventory {
                     ]);
                 }
                 choices.extend([
-                    choice(
-                        language.text("Refresh this page", "刷新本页"),
-                        language.text(
-                            "Check only these subscriptions; no reset credit is used",
-                            "仅查询本页订阅账号；不会使用重置券",
-                        ),
-                        MenuAction::Execute(MenuOperation::RefreshQuick(page)),
+                    nav(
+                        language.text("Strategy", "轮换策略"),
+                        strategy.into(),
+                        MenuPage::Strategy(MenuOrigin::Quick(page)),
                     ),
                     nav(
                         language.text("Manage accounts", "管理账号"),

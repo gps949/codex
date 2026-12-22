@@ -72,7 +72,7 @@ impl NativeMenuSession {
             MenuOperation::Setting(index) => {
                 let (key, value, description) =
                     setting_change(&self.inventory.settings, index, language)?;
-                return_page = MenuPage::Settings(index / 3);
+                return_page = MenuPage::Settings(usize::from(!matches!(index, 0 | 4 | 6)));
                 (
                     language.text("Change pool setting?", "修改账号池设置？"),
                     description,

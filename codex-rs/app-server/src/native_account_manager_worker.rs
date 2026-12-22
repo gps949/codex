@@ -304,6 +304,11 @@ impl NativeAccountManager {
                 menu.cancellation.cancel();
                 break;
             }
+            tokio::select! {
+                biased;
+                _ = menu.cancellation.cancelled() => break,
+                _ = session.refresh_stale_quota(&manager, &context) => {}
+            }
             let question = session.question(language);
             let answer = self
                 .ask(outgoing, menu, anchor, question, deadline, language)
