@@ -564,3 +564,142 @@ async fn outer_menu_timeout_keeps_a_received_reset_receipt_during_the_optional_c
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn showing_an_account_page_checks_outdated_quota_once() -> anyhow::Result<()> {
+    let fixture = ManagerFixture::new().await?;
+    fixture.mount_redemption(CreditRefresh::Available).await;
+    let mut session = NativeMenuSession::new(
+        FrozenAccountInventory::from_inventory(fixture.manager.inventory().await?),
+        NativeMenuEntry::Quick,
+    );
+    session.bind_targets(&fixture.manager);
+    let context = crate::account_management::AccountOperationContext::Independent;
+    let usage_requests = || async {
+        fixture
+            .server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| request.url.path() == "/backend-api/wham/usage")
+            .count()
+    };
+
+    session.page = MenuPage::Home;
+    session
+        .refresh_stale_quota(&fixture.manager, &context)
+        .await;
+    assert_eq!(usage_requests().await, 0);
+
+    session.page = MenuPage::Quick(0);
+    session
+        .refresh_stale_quota(&fixture.manager, &context)
+        .await;
+    let checked = usage_requests().await;
+    assert!(checked > 0);
+    assert_eq!(session.page, MenuPage::Quick(0));
+    assert!(matches!(
+        session.inventory.accounts[0].detail,
+        AccountDetail::Subscription {
+            primary_observed_at: Some(_),
+            ..
+        }
+    ));
+
+    session
+        .refresh_stale_quota(&fixture.manager, &context)
+        .await;
+    assert_eq!(usage_requests().await, checked);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_quota_refresh_detects_single_stale_window_and_passed_reset() -> anyhow::Result<()> {
+    let fixture = ManagerFixture::new().await?;
+    fixture.mount_redemption(CreditRefresh::Available).await;
+    let context = crate::account_management::AccountOperationContext::Independent;
+    let usage_requests = || async {
+        fixture
+            .server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| request.url.path() == "/backend-api/wham/usage")
+            .count()
+    };
+
+    // Case 1: primary is fresh (60s old), but secondary is stale (1h old).
+    let now = chrono::Utc::now().timestamp();
+    let mut session = NativeMenuSession::new(
+        FrozenAccountInventory::from_inventory(fixture.manager.inventory().await?),
+        NativeMenuEntry::Quick,
+    );
+    session.bind_targets(&fixture.manager);
+    if let AccountDetail::Subscription {
+        primary,
+        secondary,
+        primary_observed_at,
+        secondary_observed_at,
+        ..
+    } = &mut session.inventory.accounts[0].detail
+    {
+        *primary = Some(crate::account_management::ManagedRateLimitWindow {
+            used_percent: 20.0,
+            resets_at: Some(now + 3600),
+            window_minutes: Some(300),
+        });
+        *secondary = Some(crate::account_management::ManagedRateLimitWindow {
+            used_percent: 40.0,
+            resets_at: Some(now + 86_400),
+            window_minutes: Some(10_080),
+        });
+        *primary_observed_at = Some(now - 60);
+        *secondary_observed_at = Some(now - 3600);
+    }
+    session
+        .refresh_stale_quota(&fixture.manager, &context)
+        .await;
+    let after_stale_secondary = usage_requests().await;
+    assert!(
+        after_stale_secondary > 0,
+        "stale secondary window must trigger refresh even when primary is fresh"
+    );
+
+    // Case 2: both windows observed 60s ago, but primary reset already passed.
+    let mut session = NativeMenuSession::new(
+        FrozenAccountInventory::from_inventory(fixture.manager.inventory().await?),
+        NativeMenuEntry::Quick,
+    );
+    session.bind_targets(&fixture.manager);
+    if let AccountDetail::Subscription {
+        primary,
+        secondary,
+        primary_observed_at,
+        secondary_observed_at,
+        ..
+    } = &mut session.inventory.accounts[0].detail
+    {
+        *primary = Some(crate::account_management::ManagedRateLimitWindow {
+            used_percent: 100.0,
+            resets_at: Some(now - 30),
+            window_minutes: Some(300),
+        });
+        *secondary = Some(crate::account_management::ManagedRateLimitWindow {
+            used_percent: 40.0,
+            resets_at: Some(now + 86_400),
+            window_minutes: Some(10_080),
+        });
+        *primary_observed_at = Some(now - 60);
+        *secondary_observed_at = Some(now - 60);
+    }
+    session
+        .refresh_stale_quota(&fixture.manager, &context)
+        .await;
+    assert!(
+        usage_requests().await > after_stale_secondary,
+        "a window whose reset already passed must trigger refresh even within 5 minutes"
+    );
+    Ok(())
+}

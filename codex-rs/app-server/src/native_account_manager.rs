@@ -98,8 +98,8 @@ struct MenuLimits {
 impl Default for MenuLimits {
     fn default() -> Self {
         Self {
-            question: Duration::from_secs(/*secs*/ 90),
-            session: Duration::from_secs(/*secs*/ 600),
+            question: Duration::from_secs(/*secs*/ 300),
+            session: Duration::from_secs(/*secs*/ 1200),
             delivery: Duration::from_secs(/*secs*/ 2),
             finish: Duration::from_secs(/*secs*/ 35),
         }

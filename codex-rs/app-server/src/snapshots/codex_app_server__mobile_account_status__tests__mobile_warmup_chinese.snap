@@ -1,0 +1,32 @@
+---
+source: app-server/src/mobile_account_status_tests.rs
+expression: "warmup_status(&pool, &debug, 1, language).unwrap()"
+---
+备用账号预热 · 1/2
+自动：开 · 任务：运行中
+检查：每 5 分钟一次，每次一个备用账号
+
+Work
+近期没有预热记录
+下一步：当前使用的账号
+
+Personal
+正在预热
+下一步：避免重复发送；稍后只查询额度或重试
+尝试时间：09-17 08:00 UTC
+
+Travel
+已发送，尚未确认启动
+下一步：避免重复发送；稍后只查询额度或重试
+尝试时间：09-17 08:00 UTC
+
+Backup
+已推迟，0:30 后检查
+下一步：避免重复发送；稍后只查询额度或重试
+尝试时间：09-17 08:00 UTC
+
+下一页：/account warmup 2
+
+命令：/account warmup on|off
+请求检查一次：/account warmup now（可能消耗额度）
+显示 0% 不代表没发送过请求。待确认的启动会先只查询额度，再决定是否重新发送。

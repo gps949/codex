@@ -210,6 +210,8 @@ In a supported ChatGPT iOS or Android remote client:
 /account overage-credits on
 ```
 
+`/account` opens a menu with four accounts per page. It checks quota older than five minutes when a page opens, and closes after five minutes without an answer. Text replies use the language chosen in the menu.
+
 The list shows and refreshes four accounts per page; copy its `@selector` for an unambiguous detail or selection command. Cooling accounts offer `retry` to probe quota; disabled or expired logins require action on the host. `cached` means the displayed observation was not refreshed recently, and a reset being due does not prove recovery. Detail queries refresh only the selected account. `/account` and `/status pool` are handled locally by the host and do not send an inference request or enter the model's conversation history. The app may intercept plain `/status` to open its native panel. Queries can still make quota metadata requests. During an active turn, use the app's Status panel or wait for the turn to finish before issuing these chat commands.
 
 The fork supplies pool captions, status replies, and controls through interfaces the mobile client already renders. It cannot replace the app's native screens. The `/status pool` alias requires a host build newer than ma.5; on ma.5, use `/account`. If the app also intercepts `/status pool`, use `/account` instead. Real device behavior can differ across app versions; iOS reconnect acceptance remains pending.

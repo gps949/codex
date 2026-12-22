@@ -104,7 +104,7 @@ fn paid_confirmation_rejects_a_replaced_credential_with_unchanged_provider_metad
 #[test]
 fn logical_location_tracks_the_displayed_account_after_reordering_or_removal() {
     let mut inventory = fixture();
-    inventory.accounts = (0..6)
+    inventory.accounts = (0..12)
         .map(|index| {
             let mut account = fixture().accounts.remove(0);
             account.id = format!("profile-{index}");
@@ -113,11 +113,11 @@ fn logical_location_tracks_the_displayed_account_after_reordering_or_removal() {
         })
         .collect();
     let location = location::MenuLocation::capture(MenuPage::Quick(2), &inventory);
-    inventory.accounts.rotate_left(2);
+    inventory.accounts.rotate_left(4);
     assert_eq!(location.restore(&inventory), MenuPage::Quick(1));
     inventory
         .accounts
-        .retain(|account| account.id != "profile-4");
+        .retain(|account| account.id != "profile-8");
     assert_eq!(location.restore(&inventory), MenuPage::Quick(2));
 }
 
@@ -320,7 +320,7 @@ fn overage_credits_toggle_uses_effective_default_and_returns_to_settings_page_2(
                 values: serde_json::json!({"use_overage_credits": expected})
             }
         );
-        assert_eq!(pending.return_page, MenuPage::Settings(2));
+        assert_eq!(pending.return_page, MenuPage::Settings(0));
         assert!(
             pending.description.contains(snippet),
             "{}",

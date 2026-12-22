@@ -97,6 +97,7 @@ fn refresh_message(message: &str, language: NativeAccountLanguage) -> String {
         "Quota check timed out; cached values were retained. Refresh to retry." => {
             "额度查询超时，保留原缓存；请刷新重试。"
         }
+        "Quota check interrupted; refresh to try again" => "额度查询已中断，请刷新重试。",
         _ => {
             if language == NativeAccountLanguage::Chinese
                 && let Some(windows) = message.strip_suffix(". Refresh again; cached values kept.")

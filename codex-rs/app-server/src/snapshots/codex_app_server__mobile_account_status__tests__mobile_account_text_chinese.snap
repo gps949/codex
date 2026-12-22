@@ -1,0 +1,61 @@
+---
+source: app-server/src/mobile_account_status_tests.rs
+expression: "[list_at(&pool, 1, now, language).unwrap(),\ndetail_at(&pool, \"Work\", now, language).unwrap(),\noverview_at(&pool, codex_config::AccountPoolRotationStrategy::Smart, now,\nlanguage),\nsettings(&codex_config::AccountPoolConfigToml::default(), language),\nresolve(&pool, \"missing\", language).unwrap_err(),].join(\"\\n---\\n\")"
+---
+账号 · 1/1
+缓存额度
+
+Work · 当前
+选用：/account use @secret-w
+主额度：已用 37% · 10 分钟前
+重置：1:30 后
+次额度：已用 未知 · 时效未知
+重置：未知
+
+每个额度窗口保留最近一次有效记录。
+详情：/account show <名称|@选择符>
+命令：/account help
+---
+Work · 当前
+缓存额度
+选用：/account use @secret-w
+主额度：已用 37%
+重置：1:30 后
+记录时间：01-15 07:50 UTC · 10 分钟前
+次额度：已用 未知
+重置：未知
+记录时间：未知 · 时效未知
+刷新失败时保留缓存数据。
+---
+账号池概览 · 1/1 可用 · smart
+
+Work · 当前 (@secret-w)
+  5h [████░░░░░░] 已用 37%（剩 63%） · 1:30 后
+  7d [··········] 未知 · 未知
+
+快捷菜单：/account [en|zh] · 全部刷新：/account refresh
+切换：/account use <@选择符> · 自动：/account auto
+---
+账号池设置
+策略：smart（智能）— 按优先级使用，并先用掉快到期的周额度
+提前切换：用到 95%（任务进行中为 98%）；剩余额度仍可备用
+回到首选账号：开
+预热：开；每 5 分钟检查，会发送极小的请求
+等待并接续：开；最多 360 分钟，可取消
+自动重置券：从不（仅手动）
+付费余额：开（仅在免费额度全部用完后）
+
+命令
+/account overview
+/account refresh [all|<名称|@选择符>]
+/account enable|disable <名称|@选择符>
+/account strategy smart|fill-first|earliest-reset|least-used
+/account warmup on|off
+/account resume on|off
+/account wait <分钟：0..1440>
+/account reset-credits never|when-pool-exhausted
+/account overage-credits on|off
+
+各账号的额度记录不能相加当作余额。输出不完整或工具未结束时，可能需要手动核对。
+---
+找不到该账号。用 /account 查看可用名称。

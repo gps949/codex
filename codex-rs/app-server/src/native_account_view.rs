@@ -19,7 +19,7 @@ mod quick;
 mod quota_details;
 
 pub(crate) const PAGE_SIZE: usize = 4;
-const QUICK_PAGE_SIZE: usize = 2;
+const QUICK_PAGE_SIZE: usize = 4;
 const MAX_ACCOUNTS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

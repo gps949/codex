@@ -51,6 +51,7 @@ pub(crate) struct NativeMenuSession {
     redemption_keys: std::collections::HashMap<(String, String), String>,
     identities: std::collections::HashMap<String, Option<String>>,
     list_origin: MenuOrigin,
+    checked_quota: std::collections::HashSet<String>,
 }
 
 struct PendingOperation {
@@ -115,6 +116,7 @@ impl NativeMenuSession {
                 NativeMenuEntry::Quick => MenuOrigin::Quick(0),
                 NativeMenuEntry::Manage => MenuOrigin::Overview(0),
             },
+            checked_quota: std::collections::HashSet::new(),
         }
     }
 

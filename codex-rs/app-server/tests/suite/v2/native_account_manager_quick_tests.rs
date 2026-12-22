@@ -46,17 +46,14 @@ async fn native_account_quick_refreshes_only_the_visible_page_and_returns_there(
                 "rate_limit": {"allowed": true, "limit_reached": false,
                     "primary_window": {"used_percent": 8, "reset_at": chrono::Utc::now().timestamp() + 7200, "limit_window_seconds": 18000, "reset_after_seconds": 7200},
                     "secondary_window": {"used_percent": 12, "reset_at": chrono::Utc::now().timestamp() + 7200, "limit_window_seconds": 604800, "reset_after_seconds": 7200}}
-            }))).expect(1).mount(&fixture.backend).await;
+            }))).expect(2).mount(&fixture.backend).await;
     }
     let turn = fixture.start("/account").await?;
     let (id, question) = fixture.read_question().await?;
     let (id, question) = fixture.choose(id, &question, "More").await?;
     let (id, question) = fixture.choose(id, &question, "Next page").await?;
-    let (id, question) = fixture.choose(id, &question, "More").await?;
-    let (id, question) = fixture.choose(id, &question, "Next page").await?;
-    let (id, question) = fixture.choose(id, &question, "More").await?;
     let (id, question) = fixture.choose(id, &question, "Refresh this page").await?;
-    assert_eq!(question.questions[0].question, "Accounts · 3/3");
+    assert_eq!(question.questions[0].question, "Accounts · 2/2");
     let options = question.questions[0].options.as_ref().unwrap();
     assert_eq!(
         (&options[0].label, &options[1].label),
@@ -77,7 +74,8 @@ async fn native_account_quick_refreshes_only_the_visible_page_and_returns_there(
             .iter()
             .filter(|request| request.url.path() == "/api/codex/usage")
             .count(),
-        2
+        // Opening a page checks its outdated quota once; the explicit refresh repeats page two.
+        4 + 2 + 2
     );
     assert!(requests.iter().all(|request| request.method != "POST"));
     Ok(())
@@ -211,6 +209,7 @@ async fn native_account_quick_strategy_sets_an_explicit_value_without_confirmati
     let mut fixture = NativeFixture::new(PoolFixture::ManagedAccount).await?;
     let turn = fixture.start("/account").await?;
     let (id, question) = fixture.read_question().await?;
+    let (id, question) = fixture.choose(id, &question, "More").await?;
     let (id, question) = fixture.choose(id, &question, "Strategy").await?;
     fixture
         .answer(
@@ -262,7 +261,7 @@ async fn native_account_quick_rechecks_workspace_before_immediate_selection() ->
             .as_ref()
             .unwrap()
             .iter()
-            .any(|option| option.label == "Strategy")
+            .any(|option| option.label == "Refresh this page")
     );
     fixture
         .answer(id.clone(), &question.questions[0].id, vec![])

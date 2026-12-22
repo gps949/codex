@@ -33,7 +33,7 @@ fn quick_page_shows_identity_and_selects_only_available_subscriptions() {
 #[test]
 fn quick_browsing_and_page_ranges_keep_their_origin() {
     let mut inventory = fixture();
-    inventory.accounts = (0..12)
+    inventory.accounts = (0..24)
         .map(|index| {
             let mut account = fixture().accounts.remove(0);
             account.id = format!("profile-{index}");
@@ -278,8 +278,8 @@ fn phone_pages_keep_short_headings_and_bounded_unique_choices() {
     for page in [
         MenuPage::Home,
         MenuPage::Quick(0),
-        MenuPage::Quick(63),
-        MenuPage::QuickOptions(63),
+        MenuPage::Quick(31),
+        MenuPage::QuickOptions(31),
         MenuPage::Strategy(MenuOrigin::Quick(31)),
         MenuPage::Overview(0),
         MenuPage::Overview(31),
@@ -301,13 +301,15 @@ fn phone_pages_keep_short_headings_and_bounded_unique_choices() {
         MenuPage::Primary,
         MenuPage::Settings(0),
         MenuPage::Settings(1),
-        MenuPage::Settings(2),
-        MenuPage::Settings(3),
     ] {
         let question = inventory.question_at(page, NativeAccountLanguage::English, NOW);
         assert!(!question.text.contains('\n'));
         assert!(question.text.chars().count() <= 56);
-        let limit = if page == MenuPage::Home { 6 } else { 5 };
+        let limit = match page {
+            MenuPage::Quick(_) | MenuPage::Settings(_) => 7,
+            MenuPage::Home => 6,
+            _ => 5,
+        };
         assert!((2..=limit).contains(&question.choices.len()));
         let unique = question
             .choices
@@ -498,7 +500,7 @@ fn unset_settings_show_effective_enabled_values_and_the_default_wait_budget() {
             );
         }
     }
-    assert!(second.choices[0].description.contains("360"));
+    assert!(second.choices[2].description.contains("360"));
     insta::assert_snapshot!(
         "mobile_effective_pool_settings",
         format!("{}\n\n{}", render(first), render(second))
@@ -782,12 +784,13 @@ fn native_account_settings_and_usage_surface_paid_credits() {
         balance: Some("15.2".into()),
     });
 
-    let page2 = inventory.question_at(MenuPage::Settings(2), NativeAccountLanguage::English, NOW);
-    let overage_choice = page2
+    let settings =
+        inventory.question_at(MenuPage::Settings(0), NativeAccountLanguage::English, NOW);
+    let overage_choice = settings
         .choices
         .iter()
         .find(|choice| choice.action == MenuAction::Prepare(MenuOperation::Setting(6)))
-        .expect("Paid overage credits choice on Settings(2)");
+        .expect("Paid overage credits choice on the common settings page");
     assert_eq!(overage_choice.label, "Paid overage credits");
     assert!(
         overage_choice

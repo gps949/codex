@@ -21,7 +21,7 @@ fn mobile_account_compact_views_show_selectors_and_unknown_quota() {
         .as_mut()
         .unwrap()
         .resets_at = None;
-    insta::assert_snapshot!(list(&pool, 1).unwrap(), @"
+    insta::assert_snapshot!(list(&pool, 1, NativeAccountLanguage::English).unwrap(), @"
     Accounts · 1/1
     Cached quota
 
@@ -37,7 +37,10 @@ fn mobile_account_compact_views_show_selectors_and_unknown_quota() {
     Controls: /account help
     ");
     assert_eq!(pool_caption(&pool).as_deref(), Some("Work · 1/1 ready"));
-    assert_eq!(resolve(&pool, "\"Work\"").unwrap(), &pool.accounts[0]);
+    assert_eq!(
+        resolve(&pool, "\"Work\"", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
 }
 
 #[test]
@@ -48,7 +51,7 @@ fn mobile_account_label_prefers_custom_label_over_email() {
     assert_eq!(label(&pool.accounts[0]), "Work");
     assert_eq!(pool_caption(&pool).as_deref(), Some("Work · 1/1 ready"));
     assert_eq!(
-        resolve(&pool, "work@example.com").unwrap(),
+        resolve(&pool, "work@example.com", NativeAccountLanguage::English).unwrap(),
         &pool.accounts[0]
     );
 }
@@ -63,7 +66,7 @@ fn mobile_account_list_shows_reset_times_and_cooldown_retry() {
         .as_mut()
         .unwrap()
         .resets_at = Some(0);
-    let text = list(&pool, 1).unwrap();
+    let text = list(&pool, 1, NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Reset: passed · awaiting refresh"));
     assert!(text.contains("Retry: /account retry @secret-w"));
     assert!(text.contains("Primary: 37% used · age unknown"));
@@ -79,18 +82,24 @@ fn mobile_account_same_email_profiles_have_stable_selectors() {
     personal.label = Some("Personal".into());
     personal.is_active = false;
     pool.accounts.push(personal);
-    assert_eq!(resolve(&pool, "@personal").unwrap(), &pool.accounts[1]);
-    assert_eq!(resolve(&pool, "Personal").unwrap(), &pool.accounts[1]);
-    assert!(resolve(&pool, "member@example.com").is_err());
-    let text = list(&pool, 1).unwrap();
+    assert_eq!(
+        resolve(&pool, "@personal", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[1]
+    );
+    assert_eq!(
+        resolve(&pool, "Personal", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[1]
+    );
+    assert!(resolve(&pool, "member@example.com", NativeAccountLanguage::English).is_err());
+    let text = list(&pool, 1, NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Personal"));
     assert!(text.contains("/account use @personal"));
-    let text = detail(&pool, "@personal").unwrap();
+    let text = detail(&pool, "@personal", NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Email: member@example.com"));
     assert!(text.contains("Select: /account use @personal"));
     pool.accounts[0].profile_id = "personal-work-profile".into();
     assert!(
-        resolve(&pool, "@personal")
+        resolve(&pool, "@personal", NativeAccountLanguage::English)
             .unwrap_err()
             .contains("Ambiguous")
     );
@@ -103,21 +112,25 @@ fn mobile_account_pages_are_bounded_and_names_cannot_inject_markup() {
     other.is_active = false;
     other.label = Some("[bad](https://example.com)\n**name**".repeat(100));
     pool.accounts.extend(std::iter::repeat_n(other, 8));
-    let text = list(&pool, 1).unwrap();
+    let text = list(&pool, 1, NativeAccountLanguage::English).unwrap();
     assert_eq!(text.matches("Primary:").count(), 4);
     assert!(text.contains("Next: /account list 2"));
     assert_eq!(text.matches("Select: /account use @").count(), 4);
     assert!(!text.contains("[bad]"));
     assert!(text.len() < 1200);
-    assert!(list(&pool, usize::MAX).is_err());
-    assert!(resolve(&pool, "\"Work").is_err());
+    assert!(list(&pool, usize::MAX, NativeAccountLanguage::English).is_err());
+    assert!(resolve(&pool, "\"Work", NativeAccountLanguage::English).is_err());
     pool.accounts[1].label = Some("Work".into());
-    assert!(resolve(&pool, "Work").unwrap_err().contains("Ambiguous"));
+    assert!(
+        resolve(&pool, "Work", NativeAccountLanguage::English)
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
 }
 
 #[test]
 fn mobile_account_detail_reports_relative_reset_and_observation_time() {
-    let text = detail(&pool(), "Work").unwrap();
+    let text = detail(&pool(), "Work", NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Work · Current"));
     assert!(text.contains("Primary: 37% used"));
     assert!(text.contains("Reset: in "));
@@ -150,15 +163,22 @@ fn mobile_quota_windows_show_independent_observation_ages() {
         "mobile_quota_independent_freshness",
         format!(
             "{}\n\n{}",
-            list_at(&pool, /*page*/ 1, now).unwrap(),
-            detail_at(&pool, "Work", now).unwrap()
+            list_at(&pool, /*page*/ 1, now, NativeAccountLanguage::English).unwrap(),
+            detail_at(&pool, "Work", now, NativeAccountLanguage::English).unwrap()
         )
     );
     assert_eq!(
-        observation_age(Some(now.timestamp() + 60), now),
+        observation_age(
+            Some(now.timestamp() + 60),
+            now,
+            NativeAccountLanguage::English
+        ),
         "clock skew"
     );
-    assert_eq!(observation_age(Some(i64::MAX), now), "age unknown");
+    assert_eq!(
+        observation_age(Some(i64::MAX), now, NativeAccountLanguage::English),
+        "age unknown"
+    );
 }
 
 #[test]
@@ -168,7 +188,7 @@ fn mobile_account_detail_marks_idle_primary_window_not_started() {
         used_percent: 0.0,
         resets_at: Some(1_900_000_000),
     });
-    let text = detail(&pool, "Work").unwrap();
+    let text = detail(&pool, "Work", NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Primary: 0% used"));
     assert!(text.contains("Reset: start unconfirmed"));
 }
@@ -187,7 +207,7 @@ fn mobile_account_detail_shows_recent_warmup_failure() {
         attempted_at: chrono::Utc::now().timestamp(),
         retry_after: None,
     });
-    let text = detail(&pool, "Work").unwrap();
+    let text = detail(&pool, "Work", NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Warmup: warmup retry ready"));
     assert!(!text.contains("5h confirmed"));
 }
@@ -197,7 +217,12 @@ fn mobile_account_displayed_names_are_valid_selectors() {
     let mut pool = pool();
     pool.accounts[0].label = Some("Work_Pro [personal]".repeat(10));
     assert_eq!(
-        resolve(&pool, &label(&pool.accounts[0])).unwrap(),
+        resolve(
+            &pool,
+            &label(&pool.accounts[0]),
+            NativeAccountLanguage::English
+        )
+        .unwrap(),
         &pool.accounts[0]
     );
 }
@@ -211,7 +236,7 @@ fn mobile_account_settings_explain_effective_controls() {
         ..Default::default()
     };
     config.preemptive_switch_percent = Some(0.0);
-    insta::assert_snapshot!(settings(&config), @"
+    insta::assert_snapshot!(settings(&config, NativeAccountLanguage::English), @"
     Pool settings
     Strategy: smart — follow priority, but use weekly quota before it expires
     Early rotation: off
@@ -339,11 +364,11 @@ fn mobile_warmup_status_pages_show_labels_phases_and_candidate_reasons() {
     let (pool, debug) = warmup_pool_and_debug();
     insta::assert_snapshot!(
         "mobile_warmup_page_one",
-        warmup_status(&pool, &debug, 1).unwrap()
+        warmup_status(&pool, &debug, 1, NativeAccountLanguage::English).unwrap()
     );
     insta::assert_snapshot!(
         "mobile_warmup_page_two",
-        warmup_status(&pool, &debug, 2).unwrap()
+        warmup_status(&pool, &debug, 2, NativeAccountLanguage::English).unwrap()
     );
 }
 
@@ -356,7 +381,7 @@ fn mobile_warmup_status_reports_off_and_requested_pass() {
     debug.task_running = false;
     insta::assert_snapshot!(
         "mobile_warmup_off",
-        warmup_status(&pool, &debug, 1).unwrap()
+        warmup_status(&pool, &debug, 1, NativeAccountLanguage::English).unwrap()
     );
 
     debug.enabled = true;
@@ -364,7 +389,7 @@ fn mobile_warmup_status_reports_off_and_requested_pass() {
     debug.pass_requested = true;
     insta::assert_snapshot!(
         "mobile_warmup_now_requested",
-        warmup_status(&pool, &debug, 1).unwrap()
+        warmup_status(&pool, &debug, 1, NativeAccountLanguage::English).unwrap()
     );
 }
 
@@ -372,12 +397,18 @@ fn mobile_warmup_status_reports_off_and_requested_pass() {
 fn mobile_account_resolve_supports_case_insensitive_unique_fallback() {
     let mut pool = pool();
     pool.accounts[0].email = Some("Work@Example.com".into());
-    assert_eq!(resolve(&pool, "work").unwrap(), &pool.accounts[0]);
     assert_eq!(
-        resolve(&pool, "work@example.com").unwrap(),
+        resolve(&pool, "work", NativeAccountLanguage::English).unwrap(),
         &pool.accounts[0]
     );
-    assert_eq!(resolve(&pool, "@SECRET-W").unwrap(), &pool.accounts[0]);
+    assert_eq!(
+        resolve(&pool, "work@example.com", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
+    assert_eq!(
+        resolve(&pool, "@SECRET-W", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
 
     // Exact match still wins when two labels differ only in casing.
     let mut lower = pool.accounts[0].clone();
@@ -385,9 +416,23 @@ fn mobile_account_resolve_supports_case_insensitive_unique_fallback() {
     lower.label = Some("work".into());
     lower.email = None;
     pool.accounts.push(lower);
-    assert_eq!(resolve(&pool, "Work").unwrap().profile_id, "secret-work-id");
-    assert_eq!(resolve(&pool, "work").unwrap().profile_id, "lower-work-id");
-    assert!(resolve(&pool, "WORK").unwrap_err().contains("Ambiguous"));
+    assert_eq!(
+        resolve(&pool, "Work", NativeAccountLanguage::English)
+            .unwrap()
+            .profile_id,
+        "secret-work-id"
+    );
+    assert_eq!(
+        resolve(&pool, "work", NativeAccountLanguage::English)
+            .unwrap()
+            .profile_id,
+        "lower-work-id"
+    );
+    assert!(
+        resolve(&pool, "WORK", NativeAccountLanguage::English)
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
 }
 
 #[test]
@@ -418,6 +463,7 @@ fn mobile_account_overview_renders_visual_bars_and_pool_summary() {
         &pool,
         codex_config::AccountPoolRotationStrategy::LeastUsed,
         now,
+        NativeAccountLanguage::English,
     );
     assert!(
         rendered.contains("Pool overview · 1/2 ready · least-used"),
@@ -442,7 +488,7 @@ fn mobile_account_detail_shows_paid_credits_summary() {
         unlimited: false,
         balance: Some("15.4".into()),
     });
-    let text = detail(&pool, "Work").unwrap();
+    let text = detail(&pool, "Work", NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Paid credits: 15 credits"), "{text}");
 
     pool.accounts[0].rate_limits.credits = Some(codex_app_server_protocol::CreditsSnapshot {
@@ -450,10 +496,66 @@ fn mobile_account_detail_shows_paid_credits_summary() {
         unlimited: true,
         balance: None,
     });
-    let unlimited = detail(&pool, "Work").unwrap();
+    let unlimited = detail(&pool, "Work", NativeAccountLanguage::English).unwrap();
     assert!(unlimited.contains("Paid credits: unlimited"), "{unlimited}");
 
     pool.accounts[0].rate_limits.spend_control_reached = Some(true);
-    let capped = detail(&pool, "Work").unwrap();
+    let capped = detail(&pool, "Work", NativeAccountLanguage::English).unwrap();
     assert!(capped.contains("Paid credits: limit reached"), "{capped}");
+}
+
+#[test]
+fn mobile_account_text_follows_the_chinese_menu_language() {
+    let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let mut pool = pool();
+    pool.accounts[0].rate_limits.primary_observed_at = Some(now.timestamp() - 600);
+    pool.accounts[0].rate_limits.primary = Some(AccountPoolRateLimitWindow {
+        used_percent: 37.0,
+        resets_at: Some(now.timestamp() + 5400),
+    });
+    let language = NativeAccountLanguage::Chinese;
+    insta::assert_snapshot!(
+        "mobile_account_text_chinese",
+        [
+            list_at(&pool, 1, now, language).unwrap(),
+            detail_at(&pool, "Work", now, language).unwrap(),
+            overview_at(
+                &pool,
+                codex_config::AccountPoolRotationStrategy::Smart,
+                now,
+                language
+            ),
+            settings(&codex_config::AccountPoolConfigToml::default(), language),
+            resolve(&pool, "missing", language).unwrap_err(),
+        ]
+        .join("\n---\n")
+    );
+    let (pool, debug) = warmup_pool_and_debug();
+    insta::assert_snapshot!(
+        "mobile_warmup_chinese",
+        warmup_status(&pool, &debug, 1, language).unwrap()
+    );
+
+    assert_eq!(
+        reset_text("in 3d 4h 20m", NativeAccountLanguage::Chinese),
+        "3 天 4 小时 20 分后"
+    );
+    assert_eq!(
+        reset_text("in 1:30", NativeAccountLanguage::Chinese),
+        "1:30 后"
+    );
+    let explicit = codex_config::AccountPoolConfigToml {
+        preemptive_switch_percent: Some(85.0),
+        ..Default::default()
+    };
+    let explicit_en = settings(&explicit, NativeAccountLanguage::English);
+    assert!(
+        explicit_en.contains("Early rotation: 85% used; saved remainder stays reusable"),
+        "{explicit_en}"
+    );
+    let explicit_zh = settings(&explicit, NativeAccountLanguage::Chinese);
+    assert!(
+        explicit_zh.contains("提前切换：用到 85%；剩余额度仍可备用"),
+        "{explicit_zh}"
+    );
 }
