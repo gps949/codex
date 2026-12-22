@@ -113,7 +113,6 @@ pub(super) fn prepare_update(
         turn_extension_init,
     } = overrides.into();
     let ThreadSettingsOverrides {
-        model_selection_intent,
         request_country,
         environments: environment_requests,
         runtime_workspace_roots,
@@ -133,7 +132,6 @@ pub(super) fn prepare_update(
         disabled_plugin_ids,
     } = overrides;
     SessionSettingsUpdate {
-        model_selection_intent,
         turn_extension_init,
         step_settings: StepSettingsUpdate {
             request_country,
@@ -183,46 +181,26 @@ pub(super) async fn apply_update(
 ) -> ConstraintResult<()> {
     let _settings_guard = acquire_persistence_lock(session).await;
     let commit = session.update_settings(updates).await?;
-    emit_applied(
-        session,
-        submission_id,
-        commit.snapshot,
-        SettingsPublication::ExistingThread,
-    )
-    .await;
+    emit_applied(session, submission_id, commit.snapshot).await;
     Ok(())
 }
 
 /// Emits the snapshot published by one successful settings update.
-pub(super) enum SettingsPublication {
-    ExistingThread,
-    AcceptedTurn,
-}
-
 pub(super) async fn emit_applied(
     session: &Session,
     submission_id: String,
     snapshot: ThreadSettingsSnapshot,
-    publication: SettingsPublication,
 ) {
     let msg = EventMsg::ThreadSettingsApplied(ThreadSettingsAppliedEvent {
         thread_id: Some(session.thread_id()),
         thread_settings: snapshot,
     });
-    let event = Event {
-        id: submission_id,
-        msg,
-    };
-    match publication {
-        SettingsPublication::ExistingThread => {
-            session
-                .send_event_raw_without_materializing_rollout(event)
-                .await
-        }
-        // Accepted user input will materialize the rollout. Queue its settings first so a
-        // first-turn manual choice survives resume even though the file does not exist yet.
-        SettingsPublication::AcceptedTurn => session.send_event_raw(event).await,
-    }
+    session
+        .send_event_raw_without_materializing_rollout(Event {
+            id: submission_id,
+            msg,
+        })
+        .await;
 }
 
 /// Builds a current thread-owned snapshot for storage checkpoints.

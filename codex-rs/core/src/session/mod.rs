@@ -289,7 +289,6 @@ mod mcp_refresh;
 mod mcp_runtime;
 mod model_catalog_settings;
 mod model_id_mapping;
-pub(crate) mod model_selection;
 pub(crate) mod multi_agents;
 mod plugin_selection;
 pub(crate) mod prompts;
@@ -305,7 +304,6 @@ pub(crate) use sampling_interrupt::SamplingInterrupt;
 pub(crate) mod command_approval;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
-mod skill_suggestions;
 pub(crate) mod startup_prewarm;
 mod step_activation;
 pub(crate) mod step_context;
@@ -1216,7 +1214,6 @@ impl Session {
             ));
         }
         let session_configuration = SessionConfiguration {
-            model_selection_intent: model_selection::initial_intent(&config, &conversation_history),
             turn_extension_init,
             provider: provider_auth.model_provider(config.model_provider.clone()),
             step_settings: Arc::new(StepSettings {

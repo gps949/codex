@@ -112,12 +112,10 @@ mod guardian_cached_score;
 mod guardian_checkpoint_migration;
 mod guardian_host;
 mod reasoning_replay_metrics;
-mod task_model_routing;
 // Uses the same command-approval harness as guardian_review below.
 mod builtin_model_catalog;
 mod canonical_plugin_connectors;
 mod critical_path_runtime;
-mod decision_advisor;
 mod gateway_auth;
 mod guardian_connector_trust;
 #[cfg(not(target_os = "windows"))]
@@ -239,7 +237,6 @@ mod search_tool;
 mod settings_commits;
 mod settings_constraints;
 mod shell_snapshot;
-mod skill_advisor;
 mod skills;
 mod skills_extension;
 mod spawn_agent_description;

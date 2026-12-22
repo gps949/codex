@@ -53,7 +53,6 @@ mod account_config;
 mod account_manager_cmd;
 mod account_manager_tui;
 mod account_primary_cmd;
-mod account_routing_cmd;
 mod account_selector;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod app_cmd;
@@ -61,7 +60,6 @@ mod app_server_proxy;
 mod config_override_args;
 mod daemon_install;
 mod daemon_telemetry;
-mod decision_advisor_cmd;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod desktop_app;
 mod doctor;
@@ -175,9 +173,6 @@ enum Subcommand {
 
     /// [experimental] Manage the native multi-account pool.
     Account(AccountCommand),
-
-    /// [experimental] Inspect and probe the opt-in semantic tool-search advisor.
-    DecisionAdvisor(decision_advisor_cmd::DecisionAdvisorCommand),
 
     /// Manage external MCP servers for Codex.
     Mcp(McpCli),
@@ -612,8 +607,6 @@ enum AccountSubcommand {
     Primary(account_primary_cmd::AccountPrimaryArgs),
     /// Open the complete account manager in a paired browser.
     Manage(account_manager_cmd::AccountManageArgs),
-    /// View or change automatic model selection for new tasks and subagents.
-    Routing(account_routing_cmd::AccountRoutingArgs),
     /// Add another Codex account profile via ChatGPT login.
     #[command(after_help = "Example:\n  codex account add --label \"Work Pro\"\n\n\
             If this ChatGPT user+workspace is already in the pool, login refreshes\n\
@@ -2157,15 +2150,6 @@ async fn dispatch_cli(
             );
             run_logout(logout_cli.config_overrides).await;
         }
-        Some(Subcommand::DecisionAdvisor(mut command)) => {
-            reject_remote_mode_for_subcommand(
-                root_remote.as_deref(),
-                root_remote_auth_token_env.as_deref(),
-                "decision-advisor",
-            )?;
-            prepend_config_flags(&mut command.config_overrides, root_config_overrides.clone());
-            decision_advisor_cmd::run(command).await?;
-        }
         Some(Subcommand::Account(mut account_cli)) => {
             reject_remote_mode_for_subcommand(
                 root_remote.as_deref(),
@@ -2182,9 +2166,6 @@ async fn dispatch_cli(
                 }
                 AccountSubcommand::Manage(args) => {
                     account_manager_cmd::run(account_cli.config_overrides, args).await?;
-                }
-                AccountSubcommand::Routing(args) => {
-                    account_routing_cmd::run(account_cli.config_overrides, args).await?;
                 }
                 AccountSubcommand::Add {
                     label,
@@ -3049,7 +3030,6 @@ fn unsupported_subcommand_name_for_strict_config(
         Some(Subcommand::GitCredential(_)) => Some("git-credential"),
         Some(Subcommand::Logout(_)) => Some("logout"),
         Some(Subcommand::Account(_)) => Some("account"),
-        Some(Subcommand::DecisionAdvisor(_)) => Some("decision-advisor"),
         Some(Subcommand::Completion(_)) => Some("completion"),
         Some(Subcommand::Update) => Some("update"),
         Some(Subcommand::Sandbox(_)) => Some("sandbox"),

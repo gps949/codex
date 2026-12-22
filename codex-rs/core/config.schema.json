@@ -2006,112 +2006,6 @@
       ],
       "type": "string"
     },
-    "DecisionAdvisorConfigToml": {
-      "additionalProperties": false,
-      "description": "This service never uses subscription-pool credentials or authorizes tool execution.",
-      "properties": {
-        "allow_local_http": {
-          "default": false,
-          "description": "Allows an explicitly configured HTTP endpoint on localhost or a loopback IP.",
-          "type": "boolean"
-        },
-        "api_key_env": {
-          "description": "Separate environment variable containing the API credential; never a literal key. An empty name is accepted only for explicitly allowed loopback HTTP services.",
-          "type": "string"
-        },
-        "credential_source": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/DecisionAdvisorCredentialSourceToml"
-            }
-          ],
-          "default": "environment",
-          "description": "Independent credentials; a missing stored key never falls back to environment auth."
-        },
-        "endpoint": {
-          "description": "Exact HTTP endpoint. Cloud services require HTTPS and reject URL credentials. TypeSafe defaults to https://api.typesafe.ai/v1/systemone.",
-          "type": "string"
-        },
-        "min_confidence": {
-          "description": "Answers below this confidence retain the original search. Defaults to 0.35.",
-          "format": "double",
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "type": "number"
-        },
-        "mode": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/DecisionAdvisorModeToml"
-            }
-          ],
-          "default": "off"
-        },
-        "model": {
-          "description": "TypeSafe model name, or clef/clef-flash for Workers AI.",
-          "type": "string"
-        },
-        "provider": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/DecisionAdvisorProviderToml"
-            }
-          ],
-          "default": "typesafe"
-        },
-        "suggest_skills": {
-          "default": false,
-          "description": "Independently opt into bounded skill suggestions at root user-turn boundaries. Suggestions never load skills or authorize operations. Defaults to false.",
-          "type": "boolean"
-        },
-        "timeout_ms": {
-          "description": "Total call budget including queueing and response consumption. Defaults to 650 ms.",
-          "format": "uint64",
-          "maximum": 1500.0,
-          "minimum": 100.0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "DecisionAdvisorCredentialSourceToml": {
-      "enum": [
-        "environment",
-        "stored"
-      ],
-      "type": "string"
-    },
-    "DecisionAdvisorModeToml": {
-      "oneOf": [
-        {
-          "enum": [
-            "off"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Make bounded requests while retaining the original BM25 results.",
-          "enum": [
-            "shadow"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Use validated semantic rankings for tool-search results.",
-          "enum": [
-            "rank"
-          ],
-          "type": "string"
-        }
-      ]
-    },
-    "DecisionAdvisorProviderToml": {
-      "enum": [
-        "typesafe",
-        "cloudflare"
-      ],
-      "type": "string"
-    },
     "ExperimentalRequestUserInput": {
       "additionalProperties": false,
       "properties": {
@@ -3886,100 +3780,6 @@
         }
       },
       "type": "object"
-    },
-    "ModelRoutingConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "allowed_models": {
-          "default": [],
-          "description": "Empty uses the supported catalog profiles; otherwise models must match exactly.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "local_fallback": {
-          "default": false,
-          "description": "Optional local decision when the selected decision service is unavailable.",
-          "type": "boolean"
-        },
-        "main_tasks": {
-          "default": true,
-          "description": "Select models for new root user tasks. Steering and recovery retain the admitted choice.",
-          "type": "boolean"
-        },
-        "max_effort": {
-          "default": "high",
-          "description": "Highest automatically selected effort; Ultra is never enabled automatically.",
-          "type": "string"
-        },
-        "mode": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelRoutingMode"
-            }
-          ],
-          "default": "off"
-        },
-        "model_roles": {
-          "additionalProperties": {
-            "$ref": "#/definitions/ModelRoutingRole"
-          },
-          "default": {},
-          "description": "Optional user-defined relative roles for exact model names.",
-          "type": "object"
-        },
-        "preference": {
-          "default": 50,
-          "description": "0 favors longer use; 100 favors capability. This is not a measured usage multiplier.",
-          "format": "uint8",
-          "maximum": 100.0,
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "send_task_description": {
-          "default": false,
-          "description": "Independent consent to send a bounded task description to Jev/Clef.",
-          "type": "boolean"
-        },
-        "source": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelRoutingSource"
-            }
-          ],
-          "default": "local"
-        },
-        "subagents": {
-          "default": true,
-          "description": "Select models for fresh or partial-history children without explicit or role pins.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "ModelRoutingMode": {
-      "enum": [
-        "off",
-        "preview",
-        "automatic"
-      ],
-      "type": "string"
-    },
-    "ModelRoutingRole": {
-      "enum": [
-        "economy",
-        "balanced",
-        "capability"
-      ],
-      "type": "string"
-    },
-    "ModelRoutingSource": {
-      "enum": [
-        "local",
-        "decision_service"
-      ],
-      "type": "string"
     },
     "MultiAgentV2ConfigToml": {
       "additionalProperties": false,
@@ -8780,14 +8580,6 @@
       "description": "Default Daybreak preference for new threads and non-interactive turns.",
       "type": "boolean"
     },
-    "decision_advisor": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/DecisionAdvisorConfigToml"
-        }
-      ],
-      "description": "Optional semantic tool-search advisor, disabled unless explicitly configured."
-    },
     "default_permissions": {
       "description": "Default permissions profile to apply. Names starting with `:` refer to built-in profiles; other names are resolved from the `[permissions]` table.",
       "type": "string"
@@ -9883,14 +9675,6 @@
     },
     "model_reasoning_summary": {
       "$ref": "#/definitions/ReasoningSummary"
-    },
-    "model_routing": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/ModelRoutingConfigToml"
-        }
-      ],
-      "description": "Independent task model selection, disabled by default."
     },
     "model_verbosity": {
       "allOf": [

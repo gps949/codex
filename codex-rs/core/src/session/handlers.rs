@@ -1003,13 +1003,8 @@ pub(super) async fn submission_loop(
                                 }
                                 (None, _) => {}
                             }
-                            thread_settings::emit_applied(
-                                &sess,
-                                sub.id.clone(),
-                                commit.snapshot,
-                                thread_settings::SettingsPublication::ExistingThread,
-                            )
-                            .await;
+                            thread_settings::emit_applied(&sess, sub.id.clone(), commit.snapshot)
+                                .await;
                         }
                         Err(error) => {
                             let message = format!("invalid thread settings override: {error}");

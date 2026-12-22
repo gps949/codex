@@ -95,13 +95,7 @@ impl Session {
                 }
                 config.thread_settings_snapshot(&config.environments)
             };
-            thread_settings::emit_applied(
-                self,
-                new_submission_id(),
-                snapshot,
-                thread_settings::SettingsPublication::ExistingThread,
-            )
-            .await;
+            thread_settings::emit_applied(self, new_submission_id(), snapshot).await;
         }
         Ok(outcome)
     }

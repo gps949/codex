@@ -192,14 +192,9 @@ pub(crate) async fn create(
     reservation: HostThreadSpawnReservation,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     with_live_invocation(thread, invocation, |step| async move {
-        let (settings, task_name) = crate::thread_spawn::prepare(
-            &thread.session,
-            &step,
-            &invocation.call_id,
-            /*task_description*/ None,
-            request,
-        )
-        .await?;
+        let (settings, task_name) =
+            crate::thread_spawn::prepare(&thread.session, &step, &invocation.call_id, request)
+                .await?;
         Box::pin(create_spawn(
             thread,
             invocation,

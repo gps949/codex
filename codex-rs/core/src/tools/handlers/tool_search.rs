@@ -46,10 +46,9 @@ struct CodeModeSearchResult {
 }
 
 pub struct ToolSearchHandler {
-    pub(super) search_infos: Arc<Vec<ToolSearchInfo>>,
+    search_infos: Arc<Vec<ToolSearchInfo>>,
     source_listing: ToolSearchSourceListing,
     spec: ToolSpec,
-    pub(super) catalog_revision: [u8; 20],
     index: OnceLock<watch::Receiver<Option<Arc<ToolSearchIndex>>>>,
 }
 
@@ -174,12 +173,10 @@ impl ToolSearchHandler {
             TOOL_SEARCH_DEFAULT_LIMIT,
             source_listing,
         );
-        let catalog_revision = super::tool_search_advisor::catalog_revision(&search_infos);
         Self {
             search_infos: Arc::new(search_infos),
             source_listing,
             spec,
-            catalog_revision,
             index: OnceLock::new(),
         }
     }
@@ -230,16 +227,16 @@ impl ToolSearchHandler {
         invocation: ToolInvocation,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let ToolInvocation {
-            ref payload,
-            ref step_context,
-            ref source,
+            payload,
+            source,
+            step_context,
             ..
         } = invocation;
         let nested = matches!(source, ToolCallSource::CodeMode { .. });
 
         let args = match payload {
-            ToolPayload::ToolSearch { arguments } => arguments.clone(),
-            ToolPayload::Function { arguments } if nested => super::parse_arguments(arguments)?,
+            ToolPayload::ToolSearch { arguments } => arguments,
+            ToolPayload::Function { arguments } if nested => super::parse_arguments(&arguments)?,
             _ => {
                 return Err(FunctionCallError::Fatal(format!(
                     "{TOOL_SEARCH_TOOL_NAME} handler received unsupported payload"
@@ -282,10 +279,6 @@ impl ToolSearchHandler {
             }))));
         }
 
-        if self.search_infos.is_empty() {
-            return Ok(boxed_tool_output(ToolSearchOutput { tools: Vec::new() }));
-        }
-
         let router = &step_context.tool_router;
         let search_name = self.tool_name();
         let model_only = router.registered_tool(&search_name).is_some_and(|tool| {
@@ -294,42 +287,17 @@ impl ToolSearchHandler {
             .model_visible_specs()
             .iter()
             .any(|spec| matches!(spec, ToolSpec::ToolSearch { .. }));
-        let include = |id: usize| {
-            self.search_infos.get(id).is_some_and(|info| {
+        let mut tools = self
+            .search(query, limit, |entry| {
+                // In Code Mode-only sessions, top-level search can be kept for model-only tools.
                 !model_only
-                    || info.entry.tool_names().all(|name| {
+                    || entry.tool_names().all(|name| {
                         router
                             .registered_tool(&name)
                             .is_some_and(|tool| tool.exposure == ToolExposure::DeferredModelOnly)
                     })
             })
-        };
-        let matched_ids = self.search_match_ids(query).await?;
-        let filtered = matched_ids
-            .iter()
-            .copied()
-            .filter(|id| include(*id))
-            .collect::<Vec<_>>();
-        let baseline = filtered.iter().copied().take(limit).collect::<Vec<_>>();
-        let selected = super::tool_search_advisor::ranked_ids(
-            self,
-            &invocation,
-            query,
-            &filtered,
-            &baseline,
-            limit,
-        )
-        .await
-        .into_iter()
-        .filter(|id| include(*id))
-        .take(limit)
-        .collect::<Vec<_>>();
-        let mut tools = self.search_output_tools(
-            selected
-                .iter()
-                .filter_map(|id| self.search_infos.get(*id))
-                .map(|info| &info.entry),
-        )?;
+            .await?;
         indirect_prefixes.apply_search(&mut tools);
 
         Ok(boxed_tool_output(ToolSearchOutput { tools }))
@@ -339,15 +307,6 @@ impl ToolSearchHandler {
 impl CoreToolRuntime for ToolSearchHandler {}
 
 impl ToolSearchHandler {
-    fn search_output_tools<'a>(
-        &self,
-        results: impl IntoIterator<Item = &'a ToolSearchEntry>,
-    ) -> Result<Vec<LoadableToolSpec>, FunctionCallError> {
-        Ok(coalesce_loadable_tool_specs(
-            results.into_iter().map(ToolSearchEntry::to_loadable_spec),
-        ))
-    }
-
     async fn search_code_mode(
         &self,
         query: &str,
@@ -400,7 +359,6 @@ impl ToolSearchHandler {
         Ok(tools)
     }
 
-    #[cfg(test)]
     async fn search(
         &self,
         query: &str,
@@ -416,50 +374,42 @@ impl ToolSearchHandler {
         ))
     }
 
-    async fn search_match_ids(&self, query: &str) -> Result<Vec<usize>, FunctionCallError> {
-        if self.search_infos.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut index = self
-            .index
-            .get_or_init(|| {
-                // The blocking worker publishes independently of the searches waiting
-                // for it. The handler keeps a receiver so later searches can reuse it.
-                let (index_tx, index_rx) = watch::channel(None);
-                let search_infos = Arc::clone(&self.search_infos);
-                tokio::task::spawn_blocking(move || {
-                    let index = Arc::new(ToolSearchIndex::new(&search_infos));
-                    let _ = index_tx.send(Some(index));
-                });
-                index_rx
-            })
-            .clone();
-        let index = index
-            .wait_for(Option::is_some)
-            .await
-            .map_err(|err| {
-                FunctionCallError::Fatal(format!("tool search index task failed: {err}"))
-            })?
-            .clone()
-            .ok_or_else(|| {
-                FunctionCallError::Fatal("tool search index task returned no index".into())
-            })?;
-        Ok(index
-            .scorer
-            .matches(&index.embedder.embed(query))
-            .into_iter()
-            .map(|result| result.id)
-            .collect())
-    }
-
     async fn search_entries(
         &self,
         query: &str,
     ) -> Result<impl Iterator<Item = &ToolSearchEntry>, FunctionCallError> {
-        let matches = self.search_match_ids(query).await?;
+        let matches = if self.search_infos.is_empty() {
+            Vec::new()
+        } else {
+            let mut index = self
+                .index
+                .get_or_init(|| {
+                    // The blocking worker publishes independently of the searches waiting
+                    // for it. The handler keeps a receiver so later searches can reuse it.
+                    let (index_tx, index_rx) = watch::channel(None);
+                    let search_infos = Arc::clone(&self.search_infos);
+                    tokio::task::spawn_blocking(move || {
+                        let index = Arc::new(ToolSearchIndex::new(&search_infos));
+                        let _ = index_tx.send(Some(index));
+                    });
+                    index_rx
+                })
+                .clone();
+            let index = index
+                .wait_for(Option::is_some)
+                .await
+                .map_err(|err| {
+                    FunctionCallError::Fatal(format!("tool search index task failed: {err}"))
+                })?
+                .clone()
+                .ok_or_else(|| {
+                    FunctionCallError::Fatal("tool search index task returned no index".into())
+                })?;
+            index.scorer.matches(&index.embedder.embed(query))
+        };
         Ok(matches
             .into_iter()
-            .filter_map(|id| self.search_infos.get(id))
+            .filter_map(|result| self.search_infos.get(result.id))
             .map(|search_info| &search_info.entry))
     }
 }

@@ -120,9 +120,7 @@ impl PreparedTurnInputSettings {
         thread_settings: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
         start_options: TurnStartOptions,
     ) -> CodexResult<Self> {
-        let mut thread_settings = thread_settings.into();
-        thread_settings.request =
-            super::model_selection::retain_legacy_turn_echo(session, thread_settings.request).await;
+        let thread_settings = thread_settings.into();
         let thread_settings_update = if thread_settings.request
             == ThreadSettingsOverrides::default()
             && thread_settings.turn_extension_init.is_none()
@@ -158,7 +156,6 @@ impl PreparedTurnInputSettings {
         session: &Arc<Session>,
         submission_id: String,
         kind: TurnStartKind,
-        input: &SubmittedTurnInput,
     ) -> CodexResult<Option<Arc<TurnContext>>> {
         let TurnStartOptions {
             client_turn_id,
@@ -180,25 +177,15 @@ impl PreparedTurnInputSettings {
             } else {
                 self.goal_admission
             };
-        let has_requested_settings = self.thread_settings_update.is_some();
-        let mut updates = self.thread_settings_update.unwrap_or_default();
-        updates.service_tier_for_turn = service_tier;
-        let decision = if kind == TurnStartKind::User
-            && parent_turn_id.is_none()
-            && cyber_access_program.is_none()
-        {
-            super::model_selection::route_root_task(session, input, &mut updates, &submission_id)
-                .await
-        } else {
-            None
-        };
-        let emit_thread_settings_applied =
-            has_requested_settings || decision.as_ref().is_some_and(|decision| decision.apply);
+        let emit_thread_settings_applied = self.thread_settings_update.is_some();
         let _settings_guard = if emit_thread_settings_applied {
             Some(thread_settings::acquire_persistence_lock(session).await)
         } else {
             None
         };
+        let mut updates = self.thread_settings_update.unwrap_or_default();
+        updates.service_tier_for_turn = service_tier;
+
         let options = NewTurnContextOptions {
             client_turn_id,
             direct_only_tool_namespaces,
@@ -248,31 +235,8 @@ impl PreparedTurnInputSettings {
                 .turn_metadata_state
                 .set_turn_trigger(turn_trigger);
         }
-        if let Some(decision) = decision {
-            let application = if decision.apply
-                && settings_snapshot.model == decision.selection.model
-                && settings_snapshot.reasoning_effort == decision.selection.effort
-            {
-                crate::model_routing_observation::ObservationApplication::Committed
-            } else {
-                crate::model_routing_observation::ObservationApplication::Proposal
-            };
-            crate::model_routing_observation::record(
-                &turn_context.config,
-                &decision,
-                crate::task_model_routing::RoutingScope::Main,
-                application,
-            )
-            .await;
-        }
         if emit_thread_settings_applied {
-            thread_settings::emit_applied(
-                session,
-                submission_id,
-                settings_snapshot,
-                thread_settings::SettingsPublication::AcceptedTurn,
-            )
-            .await;
+            thread_settings::emit_applied(session, submission_id, settings_snapshot).await;
         }
         if let Some(parent_turn_id) = parent_turn_id {
             if let Some(initiating_agent_path) = initiating_agent_path {
@@ -620,7 +584,7 @@ async fn start_or_steer(
                 Some(admission)
             };
             let Some(turn_context) = settings
-                .apply_started(session, submission_id.clone(), TurnStartKind::User, &input)
+                .apply_started(session, submission_id.clone(), TurnStartKind::User)
                 .await?
             else {
                 unreachable!("explicit user input can enter Plan mode");
@@ -784,7 +748,7 @@ async fn start_if_idle(
         settings.goal_admission = goal_admission.map(Arc::unwrap_or_clone);
     }
     let turn_context = match settings
-        .apply_started(session, submission_id.clone(), kind, &input)
+        .apply_started(session, submission_id.clone(), kind)
         .await
     {
         Ok(Some(turn_context)) => turn_context,

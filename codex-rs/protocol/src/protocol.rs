@@ -564,19 +564,6 @@ pub enum TurnSettingsUpdateOutcome {
     },
 }
 
-/// Distinguishes a client state echo from a deliberate model choice.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub enum ModelSelectionIntent {
-    /// Keep the thread's selection and its existing manual pin.
-    FollowThread,
-    /// Retain this selection until automatic selection is explicitly restored.
-    Explicit,
-    /// Release the manual pin for task-boundary routing.
-    Automatic,
-}
-
 /// Thread-settings overrides that can be applied before user input or on their
 /// own. Standalone updates change the settings inherited by future turns.
 // Diagnostics retain requested policy categories, never paths or instruction payloads.
@@ -591,7 +578,6 @@ pub enum ModelSelectionIntent {
     }),
 )]
 pub struct ThreadSettingsOverrides {
-    pub model_selection_intent: Option<ModelSelectionIntent>,
     /// Trusted host country. `None` preserves the current setting. Inherited by future turns on acceptance.
     pub request_country: Option<crate::RequestCountry>,
     /// Updated fallback `cwd` and environments supplied together as a complete pair.
@@ -2610,10 +2596,6 @@ pub struct SpawnServiceTierOverride {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
 pub struct ThreadSettingsSnapshot {
-    /// Absent in older histories; startup configuration determines the initial pin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub model_selection_intent: Option<ModelSelectionIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub spawn_environment_ids: Option<Vec<String>>,

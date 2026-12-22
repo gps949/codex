@@ -82,7 +82,6 @@ pub(crate) struct ChildSpawnSettings {
     pub(crate) config: Config,
     pub(crate) source: SessionSource,
     pub(crate) options: SpawnAgentOptions,
-    pub(crate) routing_decision: Option<crate::task_model_routing::TaskRoutingDecision>,
 }
 
 /// Child runtime and its effective configuration.
@@ -109,12 +108,7 @@ pub(crate) async fn spawn(
     environment_ids: Option<Vec<String>>,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     let (request, message) = request.into_parts()?;
-    let task_description = match &message {
-        AgentMessage::Plaintext(text) => Some(text.as_str()),
-        AgentMessage::Encrypted(_) => None,
-    };
-    let (mut settings, task_name) =
-        prepare(session, step_context, call_id, task_description, request).await?;
+    let (mut settings, task_name) = prepare(session, step_context, call_id, request).await?;
     if let Some(ids) = environment_ids {
         let selected = step_context
             .inherited_environments
@@ -123,7 +117,6 @@ pub(crate) async fn spawn(
         settings.options.environments = Some(selected);
         settings.config.spawn_environment_ids = Some(ids);
     }
-    let routing_decision = settings.routing_decision;
     let request = SpawnRequest {
         caller: session.thread_id,
         config: settings.config,
@@ -140,23 +133,6 @@ pub(crate) async fn spawn(
         options: settings.options,
     };
     let (agent, config) = session.services.agent_control.spawn(request).await?;
-    if let Some(decision) = routing_decision {
-        let application = if decision.apply
-            && config.model == decision.selection.model
-            && config.reasoning_effort == decision.selection.effort
-        {
-            crate::model_routing_observation::ObservationApplication::Committed
-        } else {
-            crate::model_routing_observation::ObservationApplication::Proposal
-        };
-        crate::model_routing_observation::record(
-            &step_context.turn.config,
-            &decision,
-            crate::task_model_routing::RoutingScope::Subagent,
-            application,
-        )
-        .await;
-    }
     step_context
         .turn
         .session_telemetry
@@ -177,7 +153,6 @@ pub(crate) async fn prepare(
     session: &Session,
     step_context: &StepContext,
     call_id: &str,
-    task_description: Option<&str>,
     request: ThreadCreateRequest,
 ) -> Result<(ChildSpawnSettings, AgentPath), ThreadSpawnError> {
     let turn = &step_context.turn;
@@ -197,8 +172,6 @@ pub(crate) async fn prepare(
         session,
         step_context,
         SpawnConfigOptions {
-            task_description,
-
             version: SpawnConfigVersion::V2,
             full_history_fork: matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory)),
             role_name,
@@ -255,7 +228,6 @@ pub(crate) async fn prepare(
     };
     Ok((
         ChildSpawnSettings {
-            routing_decision: prepared.routing_decision,
             config,
             source: spawn_source,
             options: SpawnAgentOptions {

@@ -8,13 +8,6 @@ impl NativeMenuSession {
         operation: MenuOperation,
         language: NativeAccountLanguage,
     ) -> anyhow::Result<()> {
-        if let MenuOperation::Routing(change) = operation {
-            return self.prepare_routing(change, language);
-        }
-        if operation == MenuOperation::ThreadModelAutomatic {
-            self.prepare_thread_model_automatic(language);
-            return Ok(());
-        }
         if let MenuOperation::ResetReview(index) = operation {
             return self.prepare_reset_review(index, language);
         }
@@ -197,9 +190,6 @@ impl NativeMenuSession {
             | MenuOperation::UseResetCredit(_)
             | MenuOperation::LoginCheck
             | MenuOperation::LoginCancel
-            | MenuOperation::Routing(_)
-            | MenuOperation::RoutingRefreshModels
-            | MenuOperation::ThreadModelAutomatic
             | MenuOperation::ResetReview(_) => {
                 anyhow::bail!("This operation does not use a confirmation page")
             }

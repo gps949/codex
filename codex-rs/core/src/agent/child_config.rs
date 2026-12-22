@@ -5,7 +5,6 @@
 
 use crate::agent::host::AgentRuntimeServices;
 use crate::agent::role::DEFAULT_ROLE_NAME;
-use crate::agent::role::RoleModelPolicy;
 use crate::agent::role::apply_role_to_config;
 use crate::config::Config;
 use crate::session::session::Session;
@@ -41,7 +40,6 @@ pub(crate) enum SpawnConfigVersion {
 }
 
 pub(crate) struct SpawnConfigOptions<'a> {
-    pub(crate) task_description: Option<&'a str>,
     pub(crate) version: SpawnConfigVersion,
     pub(crate) full_history_fork: bool,
     pub(crate) role_name: Option<&'a str>,
@@ -51,7 +49,6 @@ pub(crate) struct SpawnConfigOptions<'a> {
 }
 
 pub(crate) struct PreparedSpawnConfig {
-    pub(crate) routing_decision: Option<crate::task_model_routing::TaskRoutingDecision>,
     /// The explicit choice for this child. Config retains the tier it would otherwise inherit.
     pub(crate) service_tier: Option<String>,
     pub(crate) config: Config,
@@ -75,10 +72,9 @@ pub(crate) async fn prepare_agent_spawn_config(
         step_context,
         &mut config,
         options.model,
-        options.reasoning_effort.clone(),
+        options.reasoning_effort,
     )
     .await?;
-    let mut role_model_policy = RoleModelPolicy::Inherited;
     let shares_service_tier = match &session.agent_runtime {
         AgentRuntimeServices::Controller => true,
         AgentRuntimeServices::Host(services) => services.service_tier.is_some(),
@@ -95,7 +91,7 @@ pub(crate) async fn prepare_agent_spawn_config(
     if !options.full_history_fork
         || (options.version == SpawnConfigVersion::V2 && options.role_name.is_some())
     {
-        role_model_policy = apply_spawn_agent_role(session, &mut config, options.role_name).await?;
+        apply_spawn_agent_role(session, &mut config, options.role_name).await?;
         if options.version == SpawnConfigVersion::V2
             && options.full_history_fork
             && config.developer_instructions.is_none()
@@ -105,21 +101,6 @@ pub(crate) async fn prepare_agent_spawn_config(
                 .clone_from(&turn.developer_instructions);
         }
     }
-    let routing_decision = if !options.full_history_fork
-        && options.model.is_none()
-        && options.reasoning_effort.is_none()
-        && turn.config.agent_default_subagent_model.is_none()
-        && turn
-            .config
-            .agent_default_subagent_reasoning_effort
-            .is_none()
-        && role_model_policy == RoleModelPolicy::Inherited
-        && let Some(task) = options.task_description
-    {
-        super::child_model_routing::route(session, step_context, &mut config, task).await
-    } else {
-        None
-    };
     let requested_tier = options
         .service_tier
         .filter(|_| turn.config.multi_agent_v2.expose_spawn_agent_service_tier);
@@ -144,7 +125,6 @@ pub(crate) async fn prepare_agent_spawn_config(
     Ok(PreparedSpawnConfig {
         config,
         role_name,
-        routing_decision,
         service_tier: requested_tier,
     })
 }
@@ -371,17 +351,17 @@ async fn apply_spawn_agent_role(
     session: &Session,
     config: &mut Config,
     role_name: Option<&str>,
-) -> Result<RoleModelPolicy, String> {
+) -> Result<(), String> {
     let previous_model = config.model.clone();
     let previous_reasoning_effort = config.model_reasoning_effort.clone();
-    let policy = apply_role_to_config(config, role_name).await?;
+    apply_role_to_config(config, role_name).await?;
     if config.model == previous_model && config.model_reasoning_effort == previous_reasoning_effort
     {
-        return Ok(policy);
+        return Ok(());
     }
 
     let Some(reasoning_effort) = config.model_reasoning_effort.clone() else {
-        return Ok(policy);
+        return Ok(());
     };
     let model = config.model.clone().ok_or_else(|| {
         "spawn_agent could not resolve the child model for reasoning effort validation".to_string()
@@ -392,11 +372,10 @@ async fn apply_spawn_agent_role(
         .get_model_info(&model, &config.to_models_manager_config())
         .await;
     if model_info.origin == ModelOrigin::Synthetic {
-        return Ok(policy);
+        return Ok(());
     }
 
-    ensure_spawn_agent_effort_supported(&model, &model_info, &reasoning_effort)?;
-    Ok(policy)
+    ensure_spawn_agent_effort_supported(&model, &model_info, &reasoning_effort)
 }
 
 fn ensure_spawn_agent_effort_supported(

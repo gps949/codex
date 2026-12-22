@@ -763,7 +763,6 @@ mod tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
-                    model_selection_intent: None,
                     spawn_environment_ids: None,
                     spawn_service_tier_override: None,
                     disabled_plugin_ids: Vec::new(),

@@ -58,7 +58,6 @@ pub(crate) struct NativeMenuOptions {
 struct NativeMenuInput {
     user: ThreadItem,
     inventory: FrozenAccountInventory,
-    thread: Arc<codex_core::CodexThread>,
 }
 
 #[derive(Default)]
@@ -85,7 +84,7 @@ struct ActiveMenu {
 
 #[derive(Clone)]
 enum MenuKind {
-    Synthetic(Arc<codex_core::CodexThread>),
+    Synthetic,
     Attached(Arc<codex_core::CodexThread>),
 }
 
@@ -186,11 +185,7 @@ impl NativeAccountManager {
         self.start_inventory(
             request_id,
             thread_id,
-            NativeMenuInput {
-                user,
-                inventory,
-                thread,
-            },
+            NativeMenuInput { user, inventory },
             manager,
             outgoing,
             options,
@@ -215,7 +210,7 @@ impl NativeAccountManager {
             turn_id: Uuid::now_v7().to_string(),
             cancellation: CancellationToken::new(),
             finished,
-            kind: MenuKind::Synthetic(Arc::clone(&input.thread)),
+            kind: MenuKind::Synthetic,
         };
         {
             let mut state = self
@@ -331,7 +326,7 @@ impl NativeAccountManager {
             .get(&thread_id)
             .is_some_and(|menu| {
                 menu.owner == owner
-                    && matches!(menu.kind, MenuKind::Synthetic(_))
+                    && matches!(menu.kind, MenuKind::Synthetic)
                     && (turn_id.is_empty() || menu.turn_id == turn_id)
             });
         if !matches {
@@ -457,7 +452,3 @@ impl NativeAccountManager {
 #[cfg(test)]
 #[path = "native_account_manager_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "native_account_thread_routing_tests.rs"]
-mod thread_routing_tests;

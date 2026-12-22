@@ -112,7 +112,6 @@ mod model_provider_config_tests;
 #[path = "model_provider_enforcement_tests.rs"]
 mod model_provider_enforcement;
 mod model_provider_list_tests;
-mod model_selection;
 mod multi_agent_v2_developer_instructions;
 mod native_account_manager;
 mod otel;

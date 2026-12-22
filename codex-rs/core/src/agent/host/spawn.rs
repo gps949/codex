@@ -40,7 +40,6 @@ async fn prepare_spawn_inputs(
     let _membership = runtime.admit_start()?;
     let state = runtime.upgrade()?;
     let ChildSpawnSettings {
-        routing_decision: _,
         config,
         source,
         options,

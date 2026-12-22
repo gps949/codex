@@ -1,13 +1,7 @@
 //! Account administration independent of whether the execution pool can currently run.
 
 mod api_accounts;
-mod decision_advisor;
-pub use decision_advisor::DecisionAdvisorCredentialAction;
-pub use decision_advisor::DecisionAdvisorView;
 mod inventory;
-mod model_routing;
-pub use model_routing::ModelRoutingModelView;
-pub use model_routing::ModelRoutingView;
 mod login;
 mod operation_context;
 mod operations;
@@ -75,8 +69,6 @@ impl AccountManager {
 pub struct AccountManagerInventory {
     pub host_now: i64,
     pub primary_login: Option<PrimaryLoginView>,
-    pub decision_advisor: Option<DecisionAdvisorView>,
-    pub model_routing: Option<ModelRoutingView>,
     pub reset_journals: Vec<ResetJournalView>,
     pub paused: bool,
     pub active_profile_id: Option<String>,
@@ -183,7 +175,6 @@ pub struct LoginProgress {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AccountManagerOperation {
-    ThreadModelAutomatic,
     ManualResetReview {
         #[serde(rename = "ownerKey")]
         owner_key: String,
@@ -201,30 +192,6 @@ pub enum AccountManagerOperation {
         expected_digest: String,
         #[serde(rename = "acknowledgeUnconfirmed", alias = "acknowledge_unconfirmed")]
         acknowledge_unconfirmed: bool,
-    },
-    RoutingSave {
-        config: codex_config::ModelRoutingConfigToml,
-        #[serde(default, rename = "expectedVersion")]
-        expected_version: Option<String>,
-    },
-    RoutingPreview {
-        task: String,
-        config: codex_config::ModelRoutingConfigToml,
-    },
-    RoutingRefreshModels,
-    DecisionSave {
-        config: codex_config::DecisionAdvisorConfigToml,
-        credential: DecisionAdvisorCredentialAction,
-        consent: bool,
-        #[serde(default, rename = "expectedVersion")]
-        expected_version: Option<String>,
-    },
-    DecisionProbe {
-        config: codex_config::DecisionAdvisorConfigToml,
-        credential: DecisionAdvisorCredentialAction,
-        consent: bool,
-        #[serde(default, rename = "expectedVersion")]
-        expected_version: Option<String>,
     },
     PrimaryUse {
         #[serde(rename = "profileId")]

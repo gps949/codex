@@ -8,7 +8,6 @@ use super::ContextualUserFragment;
 use super::GuardianRetainedInstructions;
 use super::InternalModelContextFragment;
 use super::RecommendedPluginsInstructions;
-use super::SkillSuggestions;
 use super::SubagentNotification;
 use super::TurnAborted;
 use super::UnsupportedMedia;
@@ -25,7 +24,6 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     AdditionalContextState::matches_user_text,
     AgentMessageBoardNotification::matches_text,
     codex_skills_extension::is_skill_prompt_fragment,
-    SkillSuggestions::matches_text,
     UserShellCommand::matches_text,
     TurnAborted::matches_text,
     SubagentNotification::matches_text,

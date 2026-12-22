@@ -258,8 +258,6 @@ reset-credit automation, paid overage credits fallback (`use_overage_credits`), 
 - macOS packages use local ad-hoc signatures, not Apple notarization. The Voice runtime requires macOS 14 or newer. Linux packages target GNU libc and system OpenSSL 3.
 - The installer requires Python 3.9 or newer to validate canonical archive metadata and resource hashes. It keeps the package intact and activates the CLI only after validation. Older flat releases remain supported.
 - Native MAv2 now treats legacy numeric `fork_turns` values as full history. Use `none` for a fresh task and `all` for complete inheritance; a number no longer limits context to the last N turns.
-- Default model roles use reviewed exact model IDs with validated catalog metadata. Description-only changes do not assign unknown models to a tier. Explicit per-model roles still take precedence.
-- Routing observations retain the latest compatible record and a bounded local history of 64 decisions. They contain model/effort/source/scope/application/time/reason, not prompts or credentials; they are not measurements of subscription savings.
 
 Canonical installer generations are kept under `CODEX_INSTALL_DIR/.codex-packages` so running processes and manual rollback retain their resources. By default `install.sh` retains the latest `CODEX_KEEP_GENERATIONS` (`2`) generations and prunes older inactive ones (`CODEX_KEEP_GENERATIONS=0` disables pruning).
 
