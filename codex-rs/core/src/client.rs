@@ -905,6 +905,7 @@ impl ModelClient {
         {
             // Drop the old owner's cache before this turn can establish fresh routing state.
             websocket_session.reset(Some("other"));
+            websocket_session.full_replay_window = None;
             websocket_session.auth_owner = auth_owner;
         }
         ModelClientSession {

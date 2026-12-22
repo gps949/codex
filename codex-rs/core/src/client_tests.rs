@@ -1733,6 +1733,33 @@ fn websocket_continuation_reset_reason_survives_failed_reconnect_and_turn_bounda
     }
 }
 
+#[test]
+fn full_replay_ends_when_the_account_changes_between_turns() {
+    let client = test_model_client(SessionSource::Cli);
+    let restricted_turn = || {
+        let mut session = client.new_session();
+        session.websocket_session.continued_window = Some("window".to_string());
+        assert!(session.require_full_replay());
+        session
+    };
+
+    drop(restricted_turn());
+    let same_account = client.new_session();
+    assert_eq!(
+        same_account.websocket_session.full_replay_window.as_deref(),
+        Some("window")
+    );
+    drop(same_account);
+
+    let mut session = restricted_turn();
+    let previous =
+        AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
+    session.websocket_session.auth_owner = Some(previous.auth_owner());
+    drop(session);
+    let switched = client.new_session();
+    assert_eq!(switched.websocket_session.full_replay_window, None);
+}
+
 fn spawned_session_source() -> SessionSource {
     SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: ThreadId::new(),
