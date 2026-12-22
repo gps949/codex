@@ -453,12 +453,6 @@ impl AccountPool {
 
     pub fn set_rotation_strategy(&self, rotation_strategy: AccountPoolRotationStrategy) {
         let mut state = self.lock_state();
-        if rotation_strategy == AccountPoolRotationStrategy::Smart
-            && state.rotation_strategy != rotation_strategy
-        {
-            // The restored account may have been a temporary choice, so check priority again.
-            state.pending_return_to_preferred = true;
-        }
         state.rotation_strategy = rotation_strategy;
     }
 
@@ -550,10 +544,11 @@ impl AccountPool {
                         .get(id)
                         .is_some_and(|account| expiring_weekly_reset(account, &now).is_some())
             };
-            let active_expiring = quota_expiring(&active_id);
-            let may_move = point == LeasePoint::TurnStart && !active_expiring;
-            let preferred_return_due =
-                may_move && state.return_to_preferred && state.pending_return_to_preferred;
+            let may_move = point == LeasePoint::TurnStart && !quota_expiring(&active_id);
+            // Smart rotation treats a lower-priority account as temporary however it was chosen.
+            let preferred_return_due = may_move
+                && state.return_to_preferred
+                && (smart || state.pending_return_to_preferred);
             let consider_preferred = !state.manual_selection
                 && (active_using_overage || preferred_return_due || (may_move && smart));
             let preferred = consider_preferred
@@ -573,13 +568,8 @@ impl AccountPool {
                                     && quota_expiring(preferred_id))
                         })
                 });
-            let using_expiring_quota = point == LeasePoint::TurnStart
-                && preferred.as_ref().map_or(active_expiring, quota_expiring);
             let selected_id = preferred.unwrap_or(active_id);
-            if using_expiring_quota {
-                // Resume priority order once this quota is used or its window resets.
-                state.pending_return_to_preferred = true;
-            } else if may_move {
+            if may_move {
                 // Preferred return was evaluated against the current eligible set.
                 state.pending_return_to_preferred = false;
             }
@@ -3628,6 +3618,14 @@ mod tests {
 
         assert!(pool.select_history_owner(&other.id));
         assert_eq!(pool.lease().expect("same turn").profile().id, other.id);
+        assert_eq!(next_turn(), preferred.id);
+
+        // A failover may spend expiring quota within one turn and leave nothing to mark it later.
+        let lease = pool.lease().expect("same turn");
+        pool.mark_exhausted(&lease, Some(Utc::now() + Duration::milliseconds(50)))
+            .expect("fail over");
+        assert_eq!(next_turn(), other.id);
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         assert_eq!(next_turn(), preferred.id);
 
         pool.activate(&preferred.id).expect("manual selection");
