@@ -367,6 +367,89 @@ async fn suspended_pool_reads_stay_logged_out_and_failed_resume_stays_suspended(
     Ok(())
 }
 
+async fn install_pool(accounts: &[(&str, u32)]) -> anyhow::Result<(TempDir, ExecutionAuth)> {
+    let home = TempDir::new()?;
+    let profiles = AccountProfileStore::new(home.path().to_path_buf());
+    for &(name, priority) in accounts {
+        let profile = profiles.allocate_profile(Some(name.to_string()), priority)?;
+        let claims = serde_json::json!({
+            "https://api.openai.com/auth": {
+                "chatgpt_user_id": name,
+                "chatgpt_account_id": name,
+                "chatgpt_plan_type": "pro",
+            }
+        });
+        let payload =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?);
+        std::fs::write(
+            profile.credential_home.join("auth.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "tokens": {
+                    "id_token": format!("e30.{payload}.sig"),
+                    "access_token": format!("{name}-access"),
+                    "refresh_token": format!("{name}-refresh"),
+                    "account_id": name,
+                },
+                "last_refresh": "2099-01-01T00:00:00Z",
+            }))?,
+        )?;
+        profiles.complete_profile(&profile.id)?;
+    }
+    let mut config = ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(home.path().to_path_buf())
+        .build()
+        .await?;
+    config.account_pool.window_warmup = Some(false);
+    let execution_auth = ExecutionAuth::legacy(AuthManager::from_auth_for_testing(
+        CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+    ));
+    assert!(execution_auth.ensure_runtime_from_config(&config).await?);
+    Ok((home, execution_auth))
+}
+
+#[tokio::test]
+async fn preemptive_rotation_skips_other_nearly_exhausted_accounts() -> anyhow::Result<()> {
+    let (_home, execution_auth) =
+        install_pool(&[("preferred", 0), ("expiring", 10), ("standby", 20)]).await?;
+    let pool = execution_auth.account_pool().expect("installed pool");
+    let now = Utc::now();
+    let account = |label: &str| {
+        pool.snapshots()
+            .into_iter()
+            .find(|snapshot| snapshot.profile.label.as_deref() == Some(label))
+            .expect("registered account")
+            .profile
+            .id
+    };
+    for (label, weekly_reset_hours) in [("preferred", 120), ("expiring", 20)] {
+        pool.update_rate_limits(
+            &account(label),
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 96.0,
+                    resets_at: Some(now + chrono::Duration::hours(2)),
+                    window_minutes: Some(300),
+                }),
+                secondary: Some(AccountRateLimitWindow {
+                    used_percent: 50.0,
+                    resets_at: Some(now + chrono::Duration::hours(weekly_reset_hours)),
+                    window_minutes: Some(10080),
+                }),
+                observed_at: Some(now),
+                ..Default::default()
+            },
+        )?;
+    }
+    assert!(execution_auth.select_account_for_new_turn());
+    assert_eq!(pool.lease()?.profile().id, account("expiring"));
+
+    let next = execution_auth
+        .preemptive_rotation(95.0)
+        .expect("leave the nearly exhausted accounts");
+    assert_eq!(next.profile().id, account("standby"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn preemptive_rotation_uses_the_depleted_windows_own_observation() -> anyhow::Result<()> {
     for primary_observed_at in [
@@ -374,42 +457,7 @@ async fn preemptive_rotation_uses_the_depleted_windows_own_observation() -> anyh
         None,
         Some(Utc::now() + chrono::Duration::minutes(1)),
     ] {
-        let home = TempDir::new()?;
-        let profiles = AccountProfileStore::new(home.path().to_path_buf());
-        for (name, priority) in [("primary", 0), ("backup", 10)] {
-            let profile = profiles.allocate_profile(Some(name.to_string()), priority)?;
-            let claims = serde_json::json!({
-                "https://api.openai.com/auth": {
-                    "chatgpt_user_id": name,
-                    "chatgpt_account_id": name,
-                    "chatgpt_plan_type": "pro",
-                }
-            });
-            let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .encode(serde_json::to_vec(&claims)?);
-            std::fs::write(
-                profile.credential_home.join("auth.json"),
-                serde_json::to_vec(&serde_json::json!({
-                    "tokens": {
-                        "id_token": format!("e30.{payload}.sig"),
-                        "access_token": format!("{name}-access"),
-                        "refresh_token": format!("{name}-refresh"),
-                        "account_id": name,
-                    },
-                    "last_refresh": "2099-01-01T00:00:00Z",
-                }))?,
-            )?;
-            profiles.complete_profile(&profile.id)?;
-        }
-        let mut config = ConfigBuilder::without_managed_config_for_tests()
-            .codex_home(home.path().to_path_buf())
-            .build()
-            .await?;
-        config.account_pool.window_warmup = Some(false);
-        let execution_auth = ExecutionAuth::legacy(AuthManager::from_auth_for_testing(
-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        ));
-        assert!(execution_auth.ensure_runtime_from_config(&config).await?);
+        let (_home, execution_auth) = install_pool(&[("primary", 0), ("backup", 10)]).await?;
         let pool = execution_auth.account_pool().expect("installed pool");
         let profile_id = pool.lease()?.profile().id.clone();
         let now = Utc::now();

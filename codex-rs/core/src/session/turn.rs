@@ -55,6 +55,7 @@ use crate::mentions::collect_tool_mentions_from_messages;
 use crate::opaque_history_migration::AccountTransitionTargetProfile;
 use crate::opaque_history_migration::history_contains_opaque_compaction;
 use crate::opaque_history_migration::preflight_account_transition;
+use crate::opaque_history_migration::select_opaque_history_owner;
 use crate::plugins::build_plugin_injections;
 use crate::portable_compaction::PortableCompactionPolicy;
 use crate::portable_compaction::project_history_for_execution;
@@ -383,13 +384,25 @@ pub(crate) async fn run_turn(
         }
     }
     let multi_account_enabled = execution_auth_mode.multi_account_enabled();
-    // Change accounts at the turn boundary, before any transport or step state exists. An optional
-    // move must not strand history that only the current account can read.
+    // Change accounts at the turn boundary, before any transport or step state exists. History that
+    // only one account can read stays with that account.
+    let history = sess.clone_history().await;
+    let has_opaque_history = history_contains_opaque_compaction(history.annotated_items());
     let moved_account = multi_account_enabled
-        && !history_contains_opaque_compaction(sess.clone_history().await.annotated_items())
-        && execution_auth.select_account_for_new_turn();
+        && if has_opaque_history {
+            execution_auth_mode.capture_binding().is_ok_and(|binding| {
+                select_opaque_history_owner(
+                    history.annotated_items(),
+                    execution_auth.as_ref(),
+                    &binding,
+                )
+            })
+        } else {
+            execution_auth.select_account_for_new_turn()
+        };
     // Leaving a nearly exhausted account here keeps the turn from hitting the limit mid-response.
     let left_depleted_account = multi_account_enabled
+        && !has_opaque_history
         && turn_context
             .config
             .account_pool

@@ -94,6 +94,24 @@ pub(crate) fn preflight_account_transition(
     AccountTransitionReadiness::Ready
 }
 
+/// Moves a new turn back to the account that can read its opaque history, if that account is
+/// usable. Returns whether the account changed.
+pub(crate) fn select_opaque_history_owner(
+    history: &[ResponseItemEnvelope],
+    execution_auth: &ExecutionAuth,
+    execution_binding: &ExecutionAuthBinding,
+) -> bool {
+    let target = AccountTransitionTargetProfile::from_execution(execution_auth, execution_binding);
+    match preflight_account_transition(history, &target) {
+        AccountTransitionReadiness::MigrationRequired {
+            owner_profile_id: Some(owner),
+        } => execution_auth
+            .account_pool()
+            .is_some_and(|pool| pool.select_history_owner(&owner)),
+        _ => false,
+    }
+}
+
 pub(crate) fn history_contains_opaque_compaction(history: &[ResponseItemEnvelope]) -> bool {
     history.iter().any(is_opaque_compaction)
 }

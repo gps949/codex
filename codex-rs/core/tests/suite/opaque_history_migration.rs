@@ -702,6 +702,7 @@ async fn opaque_history_resume_skips_pooled_websocket_prewarm_before_preflight()
         serde_json::to_vec_pretty(&json!({
             "version": 1,
             "active_profile_id": "backup-acct",
+            "manual_selection": true,
             "profiles": [],
         }))?,
     )?;
@@ -722,6 +723,43 @@ async fn opaque_history_resume_skips_pooled_websocket_prewarm_before_preflight()
     let error_message = wait_for_turn_error(&resumed.codex).await?;
     assert_migration_error(&error_message, "primary-acct");
     assert!(websocket_server.handshakes().is_empty());
+    websocket_server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opaque_history_resume_returns_to_its_owner_after_an_automatic_switch() -> anyhow::Result<()>
+{
+    let server = MockServer::start().await;
+    let (home, rollout_path) =
+        create_opaque_rollout(&server, Some("primary-acct"), "AUTOMATIC_OWNER_OPAQUE").await?;
+    write_account_pool_fixture(home.path());
+    std::fs::write(
+        home.path().join("account-runtime-state.json"),
+        serde_json::to_vec_pretty(&json!({
+            "version": 1,
+            "active_profile_id": "backup-acct",
+            "profiles": [],
+        }))?,
+    )?;
+    let websocket_server = start_websocket_server(vec![vec![vec![ev_completed("resumed")]]]).await;
+    let mut builder = test_codex().without_auth();
+    let resumed = builder
+        .resume_with_websocket_server_and_auto_env(&websocket_server, home, rollout_path)
+        .await?;
+
+    start_text_turn(&resumed.codex, "continue the older conversation").await?;
+    loop {
+        match resumed.codex.next_event().await?.msg {
+            EventMsg::Error(error) => anyhow::bail!("unexpected turn error: {error:?}"),
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        websocket_server.single_handshake().header("authorization"),
+        Some("Bearer access-primary".to_string())
+    );
     websocket_server.shutdown().await;
     Ok(())
 }

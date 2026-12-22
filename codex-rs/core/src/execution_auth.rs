@@ -584,8 +584,6 @@ impl ExecutionAuth {
             .is_ok_and(|after| after.profile().id != before.profile().id)
     }
 
-    /// Associates a backend rate-limit snapshot with the exact lease that observed it. Cached
-    /// snapshots are advisory; a real UsageLimitReached response remains authoritative.
     /// Rotates away from the active account before it hits a hard usage limit.
     ///
     /// The decision uses the pool's cached per-account rate-limit windows, which are refreshed on
@@ -643,9 +641,13 @@ impl ExecutionAuth {
             %resets_at,
             "switched Codex accounts before a usage limit"
         );
-        Some(next)
+        // The strategy may have picked an account that is itself nearly exhausted. Every rotation
+        // parks one account, so this ends once a usable or the last unparked account is active.
+        Some(self.preemptive_rotation(threshold).unwrap_or(next))
     }
 
+    /// Associates a backend rate-limit snapshot with the exact lease that observed it. Cached
+    /// snapshots are advisory; a real UsageLimitReached response remains authoritative.
     pub(crate) fn observe_rate_limits(
         &self,
         lease: &ExecutionAuthLease,
