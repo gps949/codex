@@ -4091,7 +4091,10 @@ fn codex_turn_event_params(
         | (
             Some(TurnStatus::Failed),
             Some(CodexErrorInfo::Other),
-            Some(reason @ CodexErrorSubreason::UnsupportedValue),
+            Some(
+                reason @ (CodexErrorSubreason::UnsupportedValue
+                | CodexErrorSubreason::UnsupportedPersistedItemContext),
+            ),
         )
         | (
             Some(TurnStatus::Failed),

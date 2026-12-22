@@ -42,6 +42,22 @@ fn unattributed_message(role: &str, suffix: &str, content_kind: &str) -> Respons
     }
 }
 
+fn reasoning_commentary(text: &str) -> ResponseItem {
+    ResponseItem::Message {
+        encrypted_content: None,
+        status: None,
+        id: None,
+        role: "assistant".to_string(),
+        content: vec![ContentItem::OutputText {
+            text: text.to_string(),
+            annotations: None,
+            logprobs: None,
+        }],
+        phase: Some(MessagePhase::Commentary),
+        internal_chat_message_metadata_passthrough: None,
+    }
+}
+
 #[test]
 fn portable_unattributed_history_retains_ids_and_content_annotations() {
     let portable = vec![
@@ -139,13 +155,10 @@ fn portable_unattributed_history_retains_ids_and_content_annotations() {
             .iter()
             .all(|item| item.id().is_none())
     );
-    let ResponseItem::Reasoning {
-        encrypted_content, ..
-    } = &projected[portable.len() + 1]
-    else {
-        panic!("expected projected reasoning");
-    };
-    assert_eq!(encrypted_content, &None);
+    assert_eq!(
+        projected[portable.len() + 1],
+        reasoning_commentary("readable summary")
+    );
     let ResponseItem::FunctionCall {
         encrypted_function_args,
         ..
@@ -183,9 +196,15 @@ fn mixed_agent_message_counts_removed_encrypted_parts() {
         internal_chat_message_metadata_passthrough: None,
     };
 
-    let projected = sanitize_foreign_item(item, Some("profile-a"), Some("profile-b"), &mut stats)
-        .expect("mixed agent message should be projectable")
-        .expect("plaintext part should keep the agent message");
+    let projected = sanitize_foreign_item(
+        item,
+        Some("profile-a"),
+        Some("profile-b"),
+        /*in_unfinished_turn*/ true,
+        &mut stats,
+    )
+    .expect("mixed agent message should be projectable")
+    .expect("plaintext part should keep the agent message");
 
     assert_eq!(
         projected,
@@ -229,18 +248,7 @@ fn single_profile_foreign_history_is_projected() {
         .prepare_for_request(history)
         .expect("foreign history should be projectable with one configured target profile");
 
-    assert_eq!(
-        projected,
-        vec![ResponseItem::Reasoning {
-            id: None,
-            summary: vec![ReasoningItemReasoningSummary::SummaryText {
-                text: "portable summary".to_string(),
-            }],
-            content: None,
-            encrypted_content: None,
-            internal_chat_message_metadata_passthrough: None,
-        }]
-    );
+    assert_eq!(projected, vec![reasoning_commentary("portable summary")]);
     assert_eq!(
         stats,
         AccountHistoryTransitionStats {
@@ -252,31 +260,71 @@ fn single_profile_foreign_history_is_projected() {
     );
 }
 
-// The integration tests in codex-core construct real ExecutionAuthLease values. These unit
-// helpers focus on the item sanitizer independently of AuthManager setup.
 #[test]
-fn foreign_reasoning_drops_opaque_blob_but_keeps_summary() {
-    let mut stats = AccountHistoryTransitionStats::default();
-    let item = ResponseItem::Reasoning {
-        id: None,
-        summary: vec![ReasoningItemReasoningSummary::SummaryText {
-            text: "portable summary".to_string(),
-        }],
+fn foreign_reasoning_becomes_commentary_only_in_the_unfinished_turn() {
+    let reasoning = |suffix: &str, summary: &[&str]| ResponseItem::Reasoning {
+        id: Some(ResponseItemId::with_suffix("rs", suffix)),
+        summary: summary
+            .iter()
+            .map(|text| ReasoningItemReasoningSummary::SummaryText {
+                text: text.to_string(),
+            })
+            .collect(),
         content: None,
-        encrypted_content: Some("opaque-a".to_string()),
+        encrypted_content: Some(format!("opaque-{suffix}")),
         internal_chat_message_metadata_passthrough: None,
     };
-    let sanitized = sanitize_foreign_item(item, Some("account-a"), Some("account-b"), &mut stats)
-        .expect("foreign reasoning should be sanitizable")
-        .expect("summary should keep the reasoning item");
-    let ResponseItem::Reasoning {
-        encrypted_content, ..
-    } = sanitized
-    else {
-        panic!("expected reasoning item");
+    let user =
+        |suffix| ResponseItemEnvelope::new(unattributed_message("user", suffix, "user.text"));
+    let own = reasoning("own", &["own summary"]);
+    let history = vec![
+        user("first"),
+        envelope(
+            reasoning("finished", &["finished"]),
+            Some("profile-a"),
+            Some(1),
+        ),
+        user("second"),
+        envelope(
+            reasoning("current", &["one", " ", "two"]),
+            Some("profile-a"),
+            Some(1),
+        ),
+        envelope(reasoning("empty", &[]), Some("profile-a"), Some(1)),
+        envelope(own.clone(), Some("profile-b"), Some(2)),
+    ];
+    let transition = |profile: &str, generation| AccountHistoryTransition {
+        target_profile_id: Some(profile.to_string()),
+        target_generation: generation,
+        legacy_unattributed_profile_id: None,
     };
-    assert_eq!(encrypted_content, None);
-    assert_eq!(stats.stripped_reasoning_blobs, 1);
+
+    let (projected, stats) = transition("profile-b", 2)
+        .prepare_for_request(history.clone())
+        .expect("foreign reasoning should be projectable");
+    assert_eq!(
+        projected,
+        vec![
+            history[0].item.clone(),
+            history[2].item.clone(),
+            reasoning_commentary("one\n\ntwo"),
+            own,
+        ]
+    );
+    assert_eq!(stats.stripped_reasoning_blobs, 3);
+
+    // Switching back restores the original account's encrypted reasoning.
+    let (restored, _) = transition("profile-a", 1)
+        .prepare_for_request(history.clone())
+        .expect("original account should resume its history");
+    assert_eq!(
+        restored[..5],
+        history[..5]
+            .iter()
+            .map(|e| e.item.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(restored[5], reasoning_commentary("own summary"));
 }
 
 #[test]
@@ -294,9 +342,15 @@ fn foreign_encrypted_only_tool_output_keeps_call_pair_with_placeholder() {
         ]),
         internal_chat_message_metadata_passthrough: None,
     };
-    let sanitized = sanitize_foreign_item(item, Some("account-a"), Some("account-b"), &mut stats)
-        .expect("tool output should be sanitizable")
-        .expect("tool output must remain paired");
+    let sanitized = sanitize_foreign_item(
+        item,
+        Some("account-a"),
+        Some("account-b"),
+        /*in_unfinished_turn*/ true,
+        &mut stats,
+    )
+    .expect("tool output should be sanitizable")
+    .expect("tool output must remain paired");
     let ResponseItem::FunctionCallOutput { output, .. } = sanitized else {
         panic!("expected tool output");
     };
@@ -323,6 +377,7 @@ fn foreign_opaque_compaction_fails_closed() {
         },
         Some("account-a"),
         Some("account-b"),
+        /*in_unfinished_turn*/ true,
         &mut stats,
     )
     .expect_err("opaque compaction must not be silently discarded");

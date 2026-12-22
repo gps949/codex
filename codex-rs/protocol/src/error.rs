@@ -102,6 +102,7 @@ pub enum SpendLimitScope {
 pub enum CodexErrorSubreason {
     ModelNotInAccessibleCatalog,
     UnsupportedValue,
+    UnsupportedPersistedItemContext,
     RouteRateLimitExceeded,
     RequestAuthorizationDenied,
 }

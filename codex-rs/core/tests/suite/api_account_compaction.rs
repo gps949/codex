@@ -48,7 +48,7 @@ async fn manual_compact_captures_api_selection_and_projects_subscription_history
             ev_response_created("subscription-seed"),
             json!({"type": "response.output_item.done", "item": {
                 "type": "reasoning", "id": "foreign-reasoning",
-                "summary": [{"type": "summary_text", "text": "Keep readable seed context"}],
+                "summary": [{"type": "summary_text", "text": "finished turn reasoning"}],
                 "encrypted_content": "foreign-subscription-secret",
             }}),
             ev_assistant_message("subscription-message", "seed context"),
@@ -107,12 +107,8 @@ async fn manual_compact_captures_api_selection_and_projects_subscription_history
                 .contains("foreign-subscription-secret")
         );
     }
-    assert!(
-        requests[0]
-            .body_json()
-            .to_string()
-            .contains("Keep readable seed context")
-    );
+    assert!(requests[0].inputs_of_type("reasoning").is_empty());
+    assert!(!requests[0].body_contains_text("finished turn reasoning"));
     assert!(
         requests[1]
             .body_json()

@@ -17,14 +17,17 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::user_input::UserInput;
+use core_test_support::responses::WebSocketTestServer;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
+use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_reasoning_item;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
+use core_test_support::responses::start_websocket_server;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -407,15 +410,12 @@ async fn account_transition_single_profile_resume_projects_foreign_model_state()
         .find(|item| item["role"] == "user" && item.to_string().contains("portable before resume"))
         .expect("resumed portable user input");
     assert_eq!(resumed_user, &initial_user);
-    let reasoning = resumed_input
-        .iter()
-        .find(|item| item["type"] == "reasoning")
-        .expect("projected reasoning summary");
-    assert!(reasoning.get("id").is_none() || reasoning["id"].is_null());
+    assert!(!resumed_input.iter().any(|item| item["type"] == "reasoning"));
     assert!(
-        reasoning.get("encrypted_content").is_none() || reasoning["encrypted_content"].is_null()
+        !json!(resumed_input)
+            .to_string()
+            .contains("portable summary")
     );
-    assert!(reasoning.to_string().contains("portable summary"));
     let assistant = resumed_input
         .iter()
         .find(|item| item["role"] == "assistant")
@@ -491,21 +491,11 @@ async fn stock_first_sampling_projects_foreign_profile_history() -> anyhow::Resu
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     let stock_input = requests[1].input();
-    let reasoning = stock_input
-        .iter()
-        .find(|item| item["type"] == "reasoning")
-        .expect("projected reasoning summary in first Stock request");
-    assert!(reasoning.get("id").is_none() || reasoning["id"].is_null());
-    assert!(
-        reasoning.get("encrypted_content").is_none() || reasoning["encrypted_content"].is_null()
-    );
-    assert!(
-        reasoning
-            .get("internal_chat_message_metadata_passthrough")
-            .is_none()
-    );
-    assert!(!reasoning.to_string().contains(routing_marker));
-    assert!(reasoning.to_string().contains("portable stock summary"));
+    assert!(!stock_input.iter().any(|item| item["type"] == "reasoning"));
+    let stock_input = json!(stock_input).to_string();
+    assert!(!stock_input.contains(routing_marker));
+    assert!(!stock_input.contains("portable stock summary"));
+    assert!(stock_input.contains("profile A stock seed"));
     Ok(())
 }
 
@@ -569,16 +559,8 @@ async fn pool_compaction_manual_uses_local_projection_and_keeps_backup_turn_work
         compact_request.header("authorization"),
         Some("Bearer access-backup".to_string()),
     );
-    let reasoning = compact_request
-        .inputs_of_type("reasoning")
-        .into_iter()
-        .next()
-        .expect("projected reasoning in local compact request");
-    assert!(reasoning.get("id").is_none() || reasoning["id"].is_null());
-    assert!(
-        reasoning.get("encrypted_content").is_none() || reasoning["encrypted_content"].is_null()
-    );
-    assert!(reasoning.to_string().contains("readable A summary"));
+    assert!(compact_request.inputs_of_type("reasoning").is_empty());
+    assert!(compact_request.body_contains_text("profile A response"));
     assert_eq!(
         requests[2].header("authorization"),
         Some("Bearer access-backup".to_string()),
@@ -668,22 +650,9 @@ async fn pool_compaction_automatic_projects_foreign_history() -> anyhow::Result<
         compact_request.header("authorization"),
         Some("Bearer access-backup".to_string()),
     );
-    let reasoning = compact_request
-        .inputs_of_type("reasoning")
-        .into_iter()
-        .next()
-        .expect("projected reasoning in automatic compact request");
-    assert!(reasoning.get("id").is_none() || reasoning["id"].is_null());
-    assert!(
-        reasoning.get("encrypted_content").is_none() || reasoning["encrypted_content"].is_null()
-    );
-    assert!(
-        reasoning
-            .get("internal_chat_message_metadata_passthrough")
-            .is_none()
-    );
-    assert!(!reasoning.to_string().contains(routing_marker));
-    assert!(reasoning.to_string().contains("readable automatic summary"));
+    assert!(compact_request.inputs_of_type("reasoning").is_empty());
+    assert!(!compact_request.body_contains_text(routing_marker));
+    assert!(compact_request.body_contains_text("profile A automatic response"));
     Ok(())
 }
 
@@ -1243,5 +1212,188 @@ async fn model_specific_limit_keeps_accounts_available_for_the_next_request(
         success.single_request().header("authorization"),
         Some("Bearer access-primary".into())
     );
+    Ok(())
+}
+
+fn exec_call_response(id: &str, call_id: &str) -> Vec<serde_json::Value> {
+    vec![
+        ev_response_created(id),
+        ev_exec_command_call(call_id, "echo hi"),
+        ev_completed(id),
+    ]
+}
+
+fn final_response(id: &str) -> Vec<serde_json::Value> {
+    vec![
+        ev_response_created(id),
+        ev_assistant_message(&format!("message-{id}"), "done"),
+        ev_completed(id),
+    ]
+}
+
+fn unsupported_persisted_context() -> Vec<serde_json::Value> {
+    vec![json!({
+        "type": "error",
+        "status": 400,
+        "error": {
+            "type": "invalid_request_error",
+            "code": "unsupported_persisted_item_context",
+            "param": "previous_response_id",
+            "message": "Persisted response cannot be replayed",
+        },
+    })]
+}
+
+async fn run_turn_collecting_errors(
+    codex: &codex_core::CodexThread,
+    text: &str,
+) -> anyhow::Result<Vec<String>> {
+    codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let mut errors = Vec::new();
+    loop {
+        match codex.next_event().await?.msg {
+            EventMsg::Error(error) => errors.push(error.message),
+            EventMsg::TurnComplete(_) => return Ok(errors),
+            _ => {}
+        }
+    }
+}
+
+/// Lists each request's `previous_response_id` in the order the server received them.
+fn continued_from(server: &WebSocketTestServer) -> Vec<Option<String>> {
+    server
+        .connections()
+        .iter()
+        .flatten()
+        .map(|request| {
+            request.body_json()["previous_response_id"]
+                .as_str()
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_turn_switch_carries_summary_and_keeps_incremental_requests() -> anyhow::Result<()> {
+    let usage_limit = vec![json!({
+        "type": "error",
+        "status": 429,
+        "error": {
+            "type": "usage_limit_reached",
+            "message": "limit reached",
+            "resets_at": chrono::Utc::now().timestamp() + 3600,
+            "plan_type": "pro",
+        },
+    })];
+    let mut first = exec_call_response("primary-1", "call-1");
+    first.insert(
+        1,
+        ev_reasoning_item("reasoning-a", &["plan from primary"], &[]),
+    );
+    let server = start_websocket_server(vec![
+        vec![first, usage_limit],
+        vec![
+            exec_call_response("backup-1", "call-2"),
+            final_response("backup-2"),
+        ],
+    ])
+    .await;
+    let mut builder = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_pre_build_hook(write_account_pool_fixture)
+        .with_config(|config| config.account_pool.window_warmup = Some(false));
+    let fixture = builder.build_with_websocket_server(&server).await?;
+
+    let errors = run_turn_collecting_errors(&fixture.codex, "work across accounts").await?;
+    assert_eq!(errors, Vec::<String>::new());
+
+    let connections = server.connections();
+    let requests = &connections[connections.len() - 1];
+    assert_eq!(requests.len(), 2);
+    let switched = requests[0].body_json();
+    let input = switched["input"].as_array().expect("full input");
+    assert!(switched.get("previous_response_id").is_none());
+    assert!(!input.iter().any(|item| item["type"] == "reasoning"));
+    let commentary = input
+        .iter()
+        .find(|item| item["phase"] == "commentary")
+        .expect("reasoning summary commentary");
+    assert_eq!(commentary["role"], "assistant");
+    assert_eq!(commentary["content"][0]["text"], "plan from primary");
+    assert_eq!(requests[1].body_json()["previous_response_id"], "backup-1");
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_continuation_replays_full_history_until_compaction() -> anyhow::Result<()> {
+    let server = start_websocket_server(vec![
+        vec![
+            exec_call_response("r1", "call-1"),
+            unsupported_persisted_context(),
+        ],
+        vec![
+            exec_call_response("r2", "call-2"),
+            final_response("r3"),
+            final_response("r4"),
+            final_response("compact"),
+            exec_call_response("r5", "call-3"),
+            final_response("r6"),
+        ],
+    ])
+    .await;
+    let mut builder = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_pre_build_hook(write_account_pool_fixture)
+        .with_config(|config| config.account_pool.window_warmup = Some(false));
+    let fixture = builder.build_with_websocket_server(&server).await?;
+
+    for text in ["first turn", "second turn"] {
+        let errors = run_turn_collecting_errors(&fixture.codex, text).await?;
+        assert_eq!(errors, Vec::<String>::new());
+    }
+    fixture.codex.submit(Op::Compact).await?;
+    wait_for_event(&fixture.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let errors = run_turn_collecting_errors(&fixture.codex, "after compaction").await?;
+    assert_eq!(errors, Vec::<String>::new());
+
+    assert_eq!(
+        continued_from(&server),
+        vec![
+            None,
+            Some("r1".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("r5".to_string()),
+        ]
+    );
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_full_history_request_is_not_retried() -> anyhow::Result<()> {
+    let server = start_websocket_server(vec![vec![unsupported_persisted_context()]]).await;
+    let mut builder = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_pre_build_hook(write_account_pool_fixture)
+        .with_config(|config| config.account_pool.window_warmup = Some(false));
+    let fixture = builder.build_with_websocket_server(&server).await?;
+
+    let errors = run_turn_collecting_errors(&fixture.codex, "hello").await?;
+    assert_eq!(errors.len(), 1, "unexpected errors: {errors:?}");
+    assert_eq!(continued_from(&server), vec![None]);
+    server.shutdown().await;
     Ok(())
 }

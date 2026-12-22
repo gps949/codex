@@ -457,6 +457,10 @@ struct WebsocketSession {
     connection_reused: StdMutex<bool>,
     execution_identity: Option<ExecutionRequestIdentity>,
     continuation_reset_reason: Option<&'static str>,
+    /// Context window of the latest request, when it was sent as a continuation.
+    continued_window: Option<String>,
+    /// Context window whose persisted responses the server cannot continue.
+    full_replay_window: Option<String>,
 }
 
 // Continuation diagnostics use bounded labels, never request contents or identifiers.
@@ -613,6 +617,8 @@ impl WebsocketSession {
             execution_identity: self.execution_identity.clone(),
             continuation_reset_reason,
             last_connected_auth_revision: self.last_connected_auth_revision,
+            continued_window: self.continued_window.take(),
+            full_replay_window: self.full_replay_window.take(),
             ..Default::default()
         };
     }
@@ -1954,6 +1960,7 @@ impl ModelClientSession {
         if self.websocket_session.execution_identity.as_ref() != Some(&identity) {
             self.reset_websocket_session();
             self.turn_state = Arc::new(OnceLock::new());
+            self.websocket_session.full_replay_window = None;
             self.websocket_session.execution_identity = Some(identity);
         }
         self.execution_request_auth = Some(request_auth);
@@ -1983,6 +1990,19 @@ impl ModelClientSession {
     pub(crate) fn discard_websocket_continuation(&mut self, reason: &'static str) {
         self.websocket_session.last_response_rx = None;
         self.websocket_session.continuation_reset_reason = Some(reason);
+    }
+
+    /// Stops continuing persisted responses for the rest of the rejected context window.
+    ///
+    /// Returns whether a full-input retry can help, which is only true when the rejected request
+    /// was itself a continuation.
+    pub(crate) fn require_full_replay(&mut self) -> bool {
+        let Some(window) = self.websocket_session.continued_window.take() else {
+            return false;
+        };
+        self.discard_websocket_continuation("unsupported_persisted_item_context");
+        self.websocket_session.full_replay_window = Some(window);
+        true
     }
 
     pub(crate) fn inference_tools_changed(&self, tools: &Arc<[ToolSpec]>) -> bool {
@@ -2286,6 +2306,7 @@ impl ModelClientSession {
             || auth_owner.as_ref().is_some_and(|owner| !owner.is_current());
         if owner_changed {
             self.turn_state = Arc::new(OnceLock::new());
+            self.websocket_session.full_replay_window = None;
         }
 
         if needs_new || owner_changed {
@@ -2801,6 +2822,12 @@ impl ModelClientSession {
                     Ok(_) if responses_metadata.guardian_replay_tool.is_some() => {
                         (None, "full", "guardian_replay", "none", "none")
                     }
+                    Ok(_)
+                        if self.websocket_session.full_replay_window.as_ref()
+                            == Some(&responses_metadata.window_id) =>
+                    {
+                        (None, "full", "full_replay_window", "none", "none")
+                    }
                     Ok(continuation) => (
                         Some(continuation),
                         "incremental",
@@ -2828,6 +2855,9 @@ impl ModelClientSession {
                         (None, "full", reason, previous_item_type, current_item_type)
                     }
                 };
+            self.websocket_session.continued_window = continuation
+                .as_ref()
+                .map(|_| responses_metadata.window_id.clone());
             let previous_response_id_from_untraced_warmup = continuation
                 .as_ref()
                 .is_some_and(|c| c.from_untraced_warmup);

@@ -497,6 +497,13 @@ fn map_api_error_preserves_the_unsupported_value_subreason() {
         (
             bad_request,
             "invalid_request_error",
+            "unsupported_persisted_item_context",
+            Some("previous_response_id"),
+            Some(CodexErrorSubreason::UnsupportedPersistedItemContext),
+        ),
+        (
+            bad_request,
+            "invalid_request_error",
             "invalid_value",
             None,
             None,

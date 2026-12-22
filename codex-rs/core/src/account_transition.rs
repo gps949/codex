@@ -3,12 +3,16 @@ use std::fmt;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::AgentMessageInputContent;
+use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
+use codex_protocol::models::MessagePhase;
+use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
 
 use crate::context::AccountTransitionToolOutputNotice;
 use crate::context::ContextualUserFragment;
+use crate::context_manager::is_instruction_turn_boundary;
 use crate::execution_auth::ExecutionAuthLease;
 
 /// Stamps a history envelope with the execution identity that produced account-sensitive model
@@ -130,7 +134,12 @@ impl AccountHistoryTransition {
     ///
     /// Same-account items keep encrypted reasoning and other server state. Items known to have
     /// originated from another account retain locally readable semantic content but lose account-
-    /// scoped ids, passthrough metadata, encrypted reasoning and encrypted function payloads.
+    /// scoped ids, passthrough metadata and encrypted function payloads.
+    ///
+    /// Foreign reasoning is never sent as a reasoning item: without its encrypted content the
+    /// server accepts it once, then refuses to continue the response that contains it. Summaries
+    /// from the unfinished turn become assistant commentary. Finished turns already carry their
+    /// conclusions in messages and tool results.
     pub(crate) fn prepare_for_request(
         &self,
         history: Vec<ResponseItemEnvelope>,
@@ -148,7 +157,8 @@ impl AccountHistoryTransition {
 
         let mut stats = AccountHistoryTransitionStats::default();
         let mut output = Vec::with_capacity(history.len());
-        for envelope in history {
+        let last_instruction = history.iter().rposition(is_instruction_turn_boundary);
+        for (index, envelope) in history.into_iter().enumerate() {
             let (source_profile_id, source_generation) = match history_item_ownership(&envelope) {
                 HistoryItemOwnership::Portable => {
                     output.push(envelope.into_item());
@@ -178,10 +188,12 @@ impl AccountHistoryTransition {
                 continue;
             }
 
+            let in_unfinished_turn = last_instruction.is_none_or(|boundary| index > boundary);
             if let Some(item) = sanitize_foreign_item(
                 envelope.into_item(),
                 source_profile_id.as_deref(),
                 self.target_profile_id.as_deref(),
+                in_unfinished_turn,
                 &mut stats,
             )? {
                 output.push(item);
@@ -258,6 +270,7 @@ fn sanitize_foreign_item(
     mut item: ResponseItem,
     source_profile_id: Option<&str>,
     target_profile_id: Option<&str>,
+    in_unfinished_turn: bool,
     stats: &mut AccountHistoryTransitionStats,
 ) -> Result<Option<ResponseItem>, AccountHistoryTransitionError> {
     clear_transport_affinity(&mut item, stats);
@@ -278,17 +291,15 @@ fn sanitize_foreign_item(
         }
         ResponseItem::Reasoning {
             summary,
-            content,
             encrypted_content,
             ..
         } => {
             if encrypted_content.take().is_some() {
                 stats.stripped_reasoning_blobs = stats.stripped_reasoning_blobs.saturating_add(1);
             }
-            let has_readable_content = content.as_ref().is_some_and(|content| !content.is_empty());
-            if summary.is_empty() && !has_readable_content {
-                return Ok(None);
-            }
+            return Ok(in_unfinished_turn
+                .then(|| reasoning_summary_commentary(summary))
+                .flatten());
         }
         ResponseItem::FunctionCall {
             encrypted_function_args,
@@ -339,6 +350,28 @@ fn sanitize_foreign_item(
     }
 
     Ok(Some(item))
+}
+
+fn reasoning_summary_commentary(summary: &[ReasoningItemReasoningSummary]) -> Option<ResponseItem> {
+    let text = summary
+        .iter()
+        .map(|ReasoningItemReasoningSummary::SummaryText { text }| text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (!text.is_empty()).then(|| ResponseItem::Message {
+        encrypted_content: None,
+        status: None,
+        id: None,
+        role: "assistant".to_string(),
+        content: vec![ContentItem::OutputText {
+            text,
+            annotations: None,
+            logprobs: None,
+        }],
+        phase: Some(MessagePhase::Commentary),
+        internal_chat_message_metadata_passthrough: None,
+    })
 }
 
 fn clear_transport_affinity(item: &mut ResponseItem, stats: &mut AccountHistoryTransitionStats) {
