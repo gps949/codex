@@ -763,3 +763,78 @@ async fn opaque_history_resume_returns_to_its_owner_after_an_automatic_switch() 
     websocket_server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opaque_history_turn_survives_another_conversation_switching_accounts() -> anyhow::Result<()>
+{
+    let server = MockServer::start().await;
+    let (home, rollout_path) =
+        create_opaque_rollout(&server, Some("primary-acct"), "CONCURRENT_OWNER_OPAQUE").await?;
+    write_account_pool_fixture(home.path());
+    let shared_auth = codex_login::AuthManager::shared(
+        home.path().to_path_buf(),
+        /*enable_codex_api_key_env*/ false,
+        codex_config::types::AuthCredentialsStoreMode::File,
+        /*forced_chatgpt_workspace_id*/ None,
+        /*chatgpt_base_url*/ None,
+        codex_login::AuthKeyringBackendKind::Direct,
+        codex_login::test_support::transport_default_auth_route_config(),
+    )
+    .await;
+    let (resumed, handle) = resume_with_profile(
+        &server,
+        test_codex()
+            .with_auth_manager(shared_auth)
+            .with_config(|config| config.update_plan_enabled = true),
+        home,
+        rollout_path,
+        "primary-acct",
+    )
+    .await?;
+    handle.activate_fill_first().await?;
+    let pool = handle.account_pool().expect("installed pool");
+    let backup = codex_login::AccountProfileId::new("backup-acct")?;
+    let plan = json!({"plan": [{"step": "Run tool", "status": "completed"}]}).to_string();
+    let step = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(header("authorization", "Bearer access-primary"))
+        .respond_with(move |_: &wiremock::Request| {
+            let events = if step.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                assert!(pool.select_history_owner(&backup));
+                vec![
+                    ev_response_created("step-1"),
+                    core_test_support::responses::ev_function_call("call-1", "update_plan", &plan),
+                    ev_completed("step-1"),
+                ]
+            } else {
+                vec![
+                    ev_response_created("step-2"),
+                    ev_assistant_message("msg-2", "finished on the owner"),
+                    ev_completed("step-2"),
+                ]
+            };
+            core_test_support::responses::sse_response(sse(events))
+        })
+        .expect(/*requests*/ 2)
+        .mount(&server)
+        .await;
+
+    start_text_turn(&resumed.codex, "run a tool, then finish").await?;
+    loop {
+        match resumed.codex.next_event().await?.msg {
+            EventMsg::Error(error) => anyhow::bail!("unexpected turn error: {error:?}"),
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        handle
+            .active_identity()
+            .expect("active account")
+            .profile_id
+            .as_str(),
+        "primary-acct"
+    );
+    Ok(())
+}

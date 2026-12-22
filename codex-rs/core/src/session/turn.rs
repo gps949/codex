@@ -242,6 +242,20 @@ async fn preserve_initial_input_during<T>(
     Ok(result)
 }
 
+/// Selects the account that can read this conversation's opaque history. Returns whether the
+/// account changed.
+async fn return_to_opaque_history_owner(
+    sess: &Session,
+    execution_auth_mode: &ExecutionAuthMode,
+    execution_auth: &ExecutionAuth,
+) -> bool {
+    let Ok(binding) = execution_auth_mode.capture_binding() else {
+        return false;
+    };
+    let history = sess.clone_history().await;
+    select_opaque_history_owner(history.annotated_items(), execution_auth, &binding)
+}
+
 /// Takes initial turn input and runs a loop where, at each sampling request,
 /// the model replies with either:
 ///
@@ -386,17 +400,16 @@ pub(crate) async fn run_turn(
     let multi_account_enabled = execution_auth_mode.multi_account_enabled();
     // Change accounts at the turn boundary, before any transport or step state exists. History that
     // only one account can read stays with that account.
-    let history = sess.clone_history().await;
-    let has_opaque_history = history_contains_opaque_compaction(history.annotated_items());
+    let has_opaque_history =
+        history_contains_opaque_compaction(sess.clone_history().await.annotated_items());
     let moved_account = multi_account_enabled
         && if has_opaque_history {
-            execution_auth_mode.capture_binding().is_ok_and(|binding| {
-                select_opaque_history_owner(
-                    history.annotated_items(),
-                    execution_auth.as_ref(),
-                    &binding,
-                )
-            })
+            return_to_opaque_history_owner(
+                sess.as_ref(),
+                &execution_auth_mode,
+                execution_auth.as_ref(),
+            )
+            .await
         } else {
             execution_auth.select_account_for_new_turn()
         };
@@ -2641,6 +2654,18 @@ async fn run_sampling_request(
         // Surface UsageLimitExceeded (not UnsupportedOperation/BadRequest) so remote clients
         // keep the normal cooldown UX instead of a hard "unsupported operation" failure.
         let api_target = turn_context.extension_data.get::<ApiExecutionTarget>();
+        if api_target.is_none()
+            && execution_auth_mode.multi_account_enabled()
+            && return_to_opaque_history_owner(
+                sess.as_ref(),
+                execution_auth_mode,
+                execution_auth.as_ref(),
+            )
+            .await
+        {
+            // Another conversation moved the shared account while this turn was running.
+            execution_auth.compatibility_auth_manager().reload().await;
+        }
         let execution_binding = match if api_target.is_some() {
             Ok(ExecutionAuthBinding::Stock)
         } else {
