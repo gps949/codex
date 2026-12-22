@@ -1910,9 +1910,14 @@
         "preemptive_switch_percent",
         "Switch before used quota (%)",
         "number",
-        95,
-        "Switch before a hard limit. Defaults to 95% at turn start and 98% while a turn runs; an explicit value applies to both. Use 0 or 100 to disable this threshold.",
-        { min: 0, max: 100, step: "any", required: true },
+        null,
+        "Switch before a hard limit. Leave blank for the default (95% at turn start, 98% while a turn runs); an explicit value applies to both. Use 0 or 100 to disable this threshold.",
+        {
+          min: 0,
+          max: 100,
+          step: "any",
+          placeholder: t("Default (95% / 98% mid-turn)"),
+        },
       ],
       [
         "return_to_preferred",
@@ -1984,6 +1989,34 @@
         {},
       ],
     ];
+    function storedValue([name, , , fallback]) {
+      return settings[name] ?? fallback;
+    }
+    function displayValue(spec) {
+      const [name] = spec;
+      let value = storedValue(spec);
+      if (name === "window_warmup_interval_minutes") value = Math.max(5, value);
+      if (name === "max_reset_wait_minutes") value = Math.min(1440, value);
+      if (name === "auto_reset_credit_min_wait_minutes")
+        value = Math.max(0, value);
+      return value;
+    }
+    function readValue([name, , type, fallback]) {
+      const input = inputs[name];
+      if (type === "checkbox") return input.checked;
+      if (type === "number") {
+        const raw = String(input.value ?? "").trim();
+        if (raw === "" && fallback === null) return null;
+        return Number(raw);
+      }
+      return input.value;
+    }
+    function formatSettingValue([, , type, fallback], value) {
+      if (type === "checkbox") return t(value ? "On" : "Off");
+      if (value === null && fallback === null)
+        return t("Default (95% / 98% mid-turn)");
+      return value;
+    }
     openDialog(
       t("Edit pool settings"),
       "These settings are shared with clients using this Codex home. Active sessions apply them after configuration refresh.",
@@ -2015,18 +2048,11 @@
         const preview = element("div", "", "disclosure");
         const grid = element("div", "", "settings-grid");
         function previewChanges() {
-          const changes = specs.flatMap(([name, label, type, fallback]) => {
-            const input = inputs[name];
-            const value =
-              type === "checkbox"
-                ? input.checked
-                : type === "number"
-                  ? Number(input.value)
-                  : input.value;
-            if (value === (settings[name] ?? fallback)) return [];
-            return [
-              [label, type === "checkbox" ? t(value ? "On" : "Off") : value],
-            ];
+          const changes = specs.flatMap((spec) => {
+            const [, label] = spec;
+            const value = readValue(spec);
+            if (value === storedValue(spec)) return [];
+            return [[label, formatSettingValue(spec, value)]];
           });
           preview.replaceChildren(
             changes.length
@@ -2034,19 +2060,14 @@
               : element("p", t("No changes selected.")),
           );
         }
-        for (const [name, label, type, fallback, help, attributes] of specs) {
-          let value = settings[name] ?? fallback;
-          if (name === "window_warmup_interval_minutes")
-            value = Math.max(5, value);
-          if (name === "max_reset_wait_minutes") value = Math.min(1440, value);
-          if (name === "auto_reset_credit_min_wait_minutes")
-            value = Math.max(0, value);
+        for (const spec of specs) {
+          const [name, label, type, , help, attributes] = spec;
           inputs[name] = field(
             grid,
             name,
             label,
             type,
-            value,
+            displayValue(spec),
             help,
             attributes,
           );
@@ -2054,10 +2075,11 @@
           inputs[name].addEventListener("input", previewChanges);
         }
         preset.addEventListener("change", () => {
-          for (const [name, , type, fallback] of specs) {
-            if (type === "checkbox")
-              inputs[name].checked = settings[name] ?? fallback;
-            else inputs[name].value = settings[name] ?? fallback;
+          for (const spec of specs) {
+            const [name, , type] = spec;
+            const value = displayValue(spec);
+            if (type === "checkbox") inputs[name].checked = value;
+            else inputs[name].value = value ?? "";
           }
           if (preset.value === "earlier") {
             inputs.rotation_strategy.value = "earliest_reset";
@@ -2073,25 +2095,13 @@
       () => {
         const values = {};
         const review = [];
-        for (const [name, label, type] of specs) {
-          const input = inputs[name];
-          values[name] =
-            type === "checkbox"
-              ? input.checked
-              : type === "number"
-                ? Number(input.value)
-                : input.value;
-          if (
-            values[name] !==
-            (settings[name] ?? specs.find((spec) => spec[0] === name)[3])
-          )
-            review.push([
-              label,
-              type === "checkbox"
-                ? t(input.checked ? "On" : "Off")
-                : values[name],
-            ]);
-          else delete values[name];
+        for (const spec of specs) {
+          const [name, label] = spec;
+          const value = readValue(spec);
+          if (value !== storedValue(spec)) {
+            values[name] = value;
+            review.push([label, formatSettingValue(spec, value)]);
+          }
         }
         if (!review.length) {
           showResult("No changes selected.");

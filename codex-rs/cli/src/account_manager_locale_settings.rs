@@ -51,8 +51,8 @@ pub(super) fn chinese(english: &str) -> Option<&'static str> {
         }
         "Choice" => "选项",
         "No change made. Choose 1 or 2." => "未作更改。请选择 1 或 2。",
-        "Switch at used percent (0 or 100 disables)" => {
-            "已用额度达到多少百分比时切换（0 或 100 关闭）"
+        "Switch at used percent (0/100 disables, default = 95/98)" => {
+            "已用额度达到多少百分比时切换（0/100 关闭，default 为默认 95/98）"
         }
         "Warmup interval in minutes" => "预热间隔分钟数",
         "Maximum waiting minutes per turn" => "每回合最长等待分钟数",

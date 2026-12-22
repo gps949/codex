@@ -145,6 +145,65 @@ async fn manager_settings_keep_session_override_above_later_user_changes() -> an
 }
 
 #[tokio::test]
+async fn manager_settings_distinguish_explicit_95_and_clear_to_default() -> anyhow::Result<()> {
+    let (_home, manager, _ids) = fixture().await?;
+    let initial = manager.current_pool_settings().await?;
+    assert_eq!(initial.preemptive_switch_percent, None);
+    assert_eq!(initial.effective_preemptive_switch_percent(), Some(95.0));
+    assert_eq!(initial.effective_mid_turn_switch_percent(), Some(98.0));
+
+    // Unrelated updates leave an unset threshold at the 95% / 98% default.
+    manager
+        .execute(AccountManagerOperation::Settings {
+            values: serde_json::json!({"rotation_strategy": "fill_first"}),
+        })
+        .await?;
+    let after_unrelated = manager.current_pool_settings().await?;
+    assert_eq!(after_unrelated.preemptive_switch_percent, None);
+    assert_eq!(
+        after_unrelated.effective_mid_turn_switch_percent(),
+        Some(98.0)
+    );
+
+    // An explicit 95% override applies to both turn start and mid-turn (and integer numbers work).
+    manager
+        .execute(AccountManagerOperation::Settings {
+            values: serde_json::json!({
+                "preemptive_switch_percent": 95,
+                "window_warmup_interval_minutes": 10
+            }),
+        })
+        .await?;
+    let after_explicit = manager.current_pool_settings().await?;
+    assert_eq!(after_explicit.preemptive_switch_percent, Some(95.0));
+    assert_eq!(after_explicit.window_warmup_interval_minutes, Some(10));
+    assert_eq!(
+        after_explicit.effective_preemptive_switch_percent(),
+        Some(95.0)
+    );
+    assert_eq!(
+        after_explicit.effective_mid_turn_switch_percent(),
+        Some(95.0)
+    );
+
+    // Passing null clears the override back to the default without clobbering other settings.
+    manager
+        .execute(AccountManagerOperation::Settings {
+            values: serde_json::json!({"preemptive_switch_percent": null}),
+        })
+        .await?;
+    let after_clear = manager.current_pool_settings().await?;
+    assert_eq!(after_clear.preemptive_switch_percent, None);
+    assert_eq!(after_clear.effective_mid_turn_switch_percent(), Some(98.0));
+    assert_eq!(after_clear.window_warmup_interval_minutes, Some(10));
+    assert_eq!(
+        after_clear.effective_rotation_strategy(),
+        codex_config::AccountPoolRotationStrategy::FillFirst
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn manual_selection_rejects_unusable_auth_without_changing_the_target() -> anyhow::Result<()>
 {
     for restricted in [false, true] {
