@@ -245,9 +245,10 @@ impl AccountRequestProcessor {
             .map_or((args, ""), |(verb, value)| (verb, value.trim()));
         let verb = verb.to_ascii_lowercase();
         if command == MobileSlashCommand::Status && !args.is_empty() && verb != "pool" {
-            return Err(invalid_request(
-                language.text("Usage: /status pool [page]. You can also use /account list [page].", "用法：/status pool [页码]。也可用 /account list [页码]。"),
-            ));
+            return Err(invalid_request(language.text(
+                "Usage: /status pool [page]. You can also use /account list [page].",
+                "用法：/status pool [页码]。也可用 /account list [页码]。",
+            )));
         }
         match (command, verb.as_str()) {
             (MobileSlashCommand::Status, _) | (MobileSlashCommand::Account, "" | "list" | "show") => {

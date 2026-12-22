@@ -37,7 +37,10 @@ fn mobile_account_compact_views_show_selectors_and_unknown_quota() {
     Controls: /account help
     ");
     assert_eq!(pool_caption(&pool).as_deref(), Some("Work · 1/1 ready"));
-    assert_eq!(resolve(&pool, "\"Work\"", NativeAccountLanguage::English).unwrap(), &pool.accounts[0]);
+    assert_eq!(
+        resolve(&pool, "\"Work\"", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
 }
 
 #[test]
@@ -79,8 +82,14 @@ fn mobile_account_same_email_profiles_have_stable_selectors() {
     personal.label = Some("Personal".into());
     personal.is_active = false;
     pool.accounts.push(personal);
-    assert_eq!(resolve(&pool, "@personal", NativeAccountLanguage::English).unwrap(), &pool.accounts[1]);
-    assert_eq!(resolve(&pool, "Personal", NativeAccountLanguage::English).unwrap(), &pool.accounts[1]);
+    assert_eq!(
+        resolve(&pool, "@personal", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[1]
+    );
+    assert_eq!(
+        resolve(&pool, "Personal", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[1]
+    );
     assert!(resolve(&pool, "member@example.com", NativeAccountLanguage::English).is_err());
     let text = list(&pool, 1, NativeAccountLanguage::English).unwrap();
     assert!(text.contains("Personal"));
@@ -112,7 +121,11 @@ fn mobile_account_pages_are_bounded_and_names_cannot_inject_markup() {
     assert!(list(&pool, usize::MAX, NativeAccountLanguage::English).is_err());
     assert!(resolve(&pool, "\"Work", NativeAccountLanguage::English).is_err());
     pool.accounts[1].label = Some("Work".into());
-    assert!(resolve(&pool, "Work", NativeAccountLanguage::English).unwrap_err().contains("Ambiguous"));
+    assert!(
+        resolve(&pool, "Work", NativeAccountLanguage::English)
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
 }
 
 #[test]
@@ -155,10 +168,17 @@ fn mobile_quota_windows_show_independent_observation_ages() {
         )
     );
     assert_eq!(
-        observation_age(Some(now.timestamp() + 60), now),
+        observation_age(
+            Some(now.timestamp() + 60),
+            now,
+            NativeAccountLanguage::English
+        ),
         "clock skew"
     );
-    assert_eq!(observation_age(Some(i64::MAX), now), "age unknown");
+    assert_eq!(
+        observation_age(Some(i64::MAX), now, NativeAccountLanguage::English),
+        "age unknown"
+    );
 }
 
 #[test]
@@ -197,7 +217,12 @@ fn mobile_account_displayed_names_are_valid_selectors() {
     let mut pool = pool();
     pool.accounts[0].label = Some("Work_Pro [personal]".repeat(10));
     assert_eq!(
-        resolve(&pool, &label(&pool.accounts[0]), NativeAccountLanguage::English).unwrap(),
+        resolve(
+            &pool,
+            &label(&pool.accounts[0]),
+            NativeAccountLanguage::English
+        )
+        .unwrap(),
         &pool.accounts[0]
     );
 }
@@ -372,12 +397,18 @@ fn mobile_warmup_status_reports_off_and_requested_pass() {
 fn mobile_account_resolve_supports_case_insensitive_unique_fallback() {
     let mut pool = pool();
     pool.accounts[0].email = Some("Work@Example.com".into());
-    assert_eq!(resolve(&pool, "work", NativeAccountLanguage::English).unwrap(), &pool.accounts[0]);
+    assert_eq!(
+        resolve(&pool, "work", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
     assert_eq!(
         resolve(&pool, "work@example.com", NativeAccountLanguage::English).unwrap(),
         &pool.accounts[0]
     );
-    assert_eq!(resolve(&pool, "@SECRET-W", NativeAccountLanguage::English).unwrap(), &pool.accounts[0]);
+    assert_eq!(
+        resolve(&pool, "@SECRET-W", NativeAccountLanguage::English).unwrap(),
+        &pool.accounts[0]
+    );
 
     // Exact match still wins when two labels differ only in casing.
     let mut lower = pool.accounts[0].clone();
@@ -385,9 +416,23 @@ fn mobile_account_resolve_supports_case_insensitive_unique_fallback() {
     lower.label = Some("work".into());
     lower.email = None;
     pool.accounts.push(lower);
-    assert_eq!(resolve(&pool, "Work", NativeAccountLanguage::English).unwrap().profile_id, "secret-work-id");
-    assert_eq!(resolve(&pool, "work", NativeAccountLanguage::English).unwrap().profile_id, "lower-work-id");
-    assert!(resolve(&pool, "WORK", NativeAccountLanguage::English).unwrap_err().contains("Ambiguous"));
+    assert_eq!(
+        resolve(&pool, "Work", NativeAccountLanguage::English)
+            .unwrap()
+            .profile_id,
+        "secret-work-id"
+    );
+    assert_eq!(
+        resolve(&pool, "work", NativeAccountLanguage::English)
+            .unwrap()
+            .profile_id,
+        "lower-work-id"
+    );
+    assert!(
+        resolve(&pool, "WORK", NativeAccountLanguage::English)
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
 }
 
 #[test]
@@ -417,7 +462,9 @@ fn mobile_account_overview_renders_visual_bars_and_pool_summary() {
     let rendered = overview_at(
         &pool,
         codex_config::AccountPoolRotationStrategy::LeastUsed,
-        now, NativeAccountLanguage::English);
+        now,
+        NativeAccountLanguage::English,
+    );
     assert!(
         rendered.contains("Pool overview · 1/2 ready · least-used"),
         "{rendered}"
