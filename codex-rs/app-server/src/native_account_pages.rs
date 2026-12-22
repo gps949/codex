@@ -396,15 +396,53 @@ impl FrozenAccountInventory {
                         back(MenuPage::Home),
                     ])
                 } else {
-                    (language.text("Advanced settings", "高级设置"), vec![
-                        toggle("Window warmup", "窗口预热", settings.effective_window_warmup(), 1),
-                        toggle("Resume after reset", "重置后接续", settings.resume_after_reset.unwrap_or(true), 2),
-                        action("Reset wait budget", "等待重置时长", &wait_description, MenuOperation::Setting(3)),
-                        toggle("Return to preferred", "回到首选账号", settings.effective_return_to_preferred(), 5),
-                        choice(language.text("Use subscriptions automatically", "自动使用订阅池"), language.text("Exit manual API selection; preserve quota cooldowns", "退出手动 API 选择；保留额度冷却"), MenuAction::Automatic),
-                        action("Disable paid fallback", "关闭付费兜底", language.text("Keep third-party API available for manual selection only", "第三方 API 仅保留手动选择"), MenuOperation::FallbackOff),
-                        back(MenuPage::Settings(0)),
-                    ])
+                    (
+                        language.text("Advanced settings", "高级设置"),
+                        vec![
+                            toggle(
+                                "Window warmup",
+                                "窗口预热",
+                                settings.effective_window_warmup(),
+                                1,
+                            ),
+                            toggle(
+                                "Resume after reset",
+                                "重置后接续",
+                                settings.resume_after_reset.unwrap_or(true),
+                                2,
+                            ),
+                            action(
+                                "Reset wait budget",
+                                "等待重置时长",
+                                &wait_description,
+                                MenuOperation::Setting(3),
+                            ),
+                            toggle(
+                                "Return to preferred",
+                                "回到首选账号",
+                                settings.effective_return_to_preferred(),
+                                5,
+                            ),
+                            choice(
+                                language.text("Use subscriptions automatically", "自动使用订阅池"),
+                                language.text(
+                                    "Exit manual API selection; preserve quota cooldowns",
+                                    "退出手动 API 选择；保留额度冷却",
+                                ),
+                                MenuAction::Automatic,
+                            ),
+                            action(
+                                "Disable paid fallback",
+                                "关闭付费兜底",
+                                language.text(
+                                    "Keep third-party API available for manual selection only",
+                                    "第三方 API 仅保留手动选择",
+                                ),
+                                MenuOperation::FallbackOff,
+                            ),
+                            back(MenuPage::Settings(0)),
+                        ],
+                    )
                 };
                 MenuQuestion::new(title, choices)
             }

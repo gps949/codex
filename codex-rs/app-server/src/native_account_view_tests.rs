@@ -784,7 +784,8 @@ fn native_account_settings_and_usage_surface_paid_credits() {
         balance: Some("15.2".into()),
     });
 
-    let settings = inventory.question_at(MenuPage::Settings(0), NativeAccountLanguage::English, NOW);
+    let settings =
+        inventory.question_at(MenuPage::Settings(0), NativeAccountLanguage::English, NOW);
     let overage_choice = settings
         .choices
         .iter()

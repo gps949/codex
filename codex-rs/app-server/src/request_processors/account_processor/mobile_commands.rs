@@ -5,6 +5,7 @@ use crate::mobile_account_bridge::MobileSlashCommand;
 use crate::mobile_account_bridge::NativeMenuCommand;
 use crate::mobile_account_bridge::native_menu_command;
 use crate::mobile_account_status as view;
+use crate::mobile_account_status::localized;
 use crate::native_account_capabilities::NativeAccountLanguage;
 use crate::native_account_manager::NativeMenuOptions;
 use crate::request_processors::config_processor::ConfigRequestProcessor;
@@ -126,15 +127,17 @@ impl AccountRequestProcessor {
             }
             NativeMenuCommand::SavedLanguage(entry) => Ok(Some(NativeMenuOptions {
                 entry,
-                language: match self.native_account_inventory.preferences().language {
-                    crate::account_management::ManagerLanguage::English => {
-                        NativeAccountLanguage::English
-                    }
-                    crate::account_management::ManagerLanguage::SimplifiedChinese => {
-                        NativeAccountLanguage::Chinese
-                    }
-                },
+                language: self.saved_language(),
             })),
+        }
+    }
+
+    fn saved_language(&self) -> NativeAccountLanguage {
+        match self.native_account_inventory.preferences().language {
+            crate::account_management::ManagerLanguage::English => NativeAccountLanguage::English,
+            crate::account_management::ManagerLanguage::SimplifiedChinese => {
+                NativeAccountLanguage::Chinese
+            }
         }
     }
 
@@ -228,13 +231,14 @@ impl AccountRequestProcessor {
         config_processor: &ConfigRequestProcessor,
         queues: &RequestSerializationQueues,
     ) -> Result<String, JSONRPCErrorError> {
+        let language = self.saved_language();
         let text = raw_text.trim().trim_start_matches('/').trim_start();
         let args = text
             .split_once(char::is_whitespace)
             .map_or("", |(_, rest)| rest.trim());
         let mut pool = self.get_account_pool_response().await?;
         if !pool.enabled {
-            return Ok("Account pool is not configured. Add accounts on the host with `codex account add`.".into());
+            return Ok(language.text("Account pool is not configured. Add accounts on the host with `codex account add`.", "尚未配置账号池。请在主机上用 `codex account add` 添加账号。").into());
         }
         let (verb, value) = args
             .split_once(char::is_whitespace)
@@ -242,7 +246,7 @@ impl AccountRequestProcessor {
         let verb = verb.to_ascii_lowercase();
         if command == MobileSlashCommand::Status && !args.is_empty() && verb != "pool" {
             return Err(invalid_request(
-                "Usage: /status pool [page]. You can also use /account list [page].",
+                language.text("Usage: /status pool [page]. You can also use /account list [page].", "用法：/status pool [页码]。也可用 /account list [页码]。"),
             ));
         }
         match (command, verb.as_str()) {
@@ -250,35 +254,35 @@ impl AccountRequestProcessor {
                 let page = if matches!(verb.as_str(), "list" | "pool") && !value.is_empty() {
                     value.parse::<usize>().ok().filter(|page| *page > 0)
                         .ok_or_else(|| invalid_request(match command {
-                            MobileSlashCommand::Account => "Usage: /account list <page> (page starts at 1).",
-                            MobileSlashCommand::Status => "Usage: /status pool <page> (page starts at 1).",
+                            MobileSlashCommand::Account => language.text("Usage: /account list <page> (page starts at 1).", "用法：/account list <页码>（从 1 开始）。"),
+                            MobileSlashCommand::Status => language.text("Usage: /status pool <page> (page starts at 1).", "用法：/status pool <页码>（从 1 开始）。"),
                         }))?
                 } else { 1 };
                 let profile_ids = if verb == "show" {
-                    let profile_id = view::resolve(&pool, value).map_err(invalid_request)?.profile_id.clone();
+                    let profile_id = view::resolve(&pool, value, language).map_err(invalid_request)?.profile_id.clone();
                     vec![profile_id]
                 } else {
-                    view::page_accounts(&pool, page).map_err(invalid_request)?
+                    view::page_accounts(&pool, page, language).map_err(invalid_request)?
                         .into_iter().map(|account| account.profile_id.clone()).collect()
                 };
                 // Reject invalid page numbers before performing any network probes.
                 pool_quota::refresh(&self.load_latest_config().await, &mut pool, pool_quota::RefreshScope::Profiles(profile_ids), &self.execution_account_pool).await;
                 if verb == "show" {
-                    view::detail(&pool, value).map_err(invalid_request)
+                    view::detail(&pool, value, language).map_err(invalid_request)
                 } else {
-                    view::list(&pool, page).map_err(invalid_request)
+                    view::list(&pool, page, language).map_err(invalid_request)
                 }
             }
             (_, "overview" | "summary") => {
                 if !value.is_empty() {
-                    return Err(invalid_request("Usage: /account overview"));
+                    return Err(invalid_request(language.text("Usage: /account overview", "用法：/account overview")));
                 }
                 let strategy = self
                     .load_latest_config()
                     .await
                     .account_pool
                     .effective_rotation_strategy();
-                Ok(view::overview(&pool, strategy))
+                Ok(view::overview(&pool, strategy, language))
             }
             (_, "refresh") => {
                 let config = self.load_latest_config().await;
@@ -291,12 +295,11 @@ impl AccountRequestProcessor {
                         &self.execution_account_pool,
                     )
                     .await;
-                    Ok(format!(
-                        "Refreshed eligible accounts.\n\n{}",
-                        view::overview(&pool, strategy)
+                    Ok(localized!(language, "Refreshed eligible accounts.\n\n{}", "已刷新可用账号。\n\n{}",
+                        view::overview(&pool, strategy, language)
                     ))
                 } else {
-                    let profile_id = view::resolve(&pool, value)
+                    let profile_id = view::resolve(&pool, value, language)
                         .map_err(invalid_request)?
                         .profile_id
                         .clone();
@@ -307,16 +310,15 @@ impl AccountRequestProcessor {
                         &self.execution_account_pool,
                     )
                     .await;
-                    view::detail(&pool, value).map_err(invalid_request)
+                    view::detail(&pool, value, language).map_err(invalid_request)
                 }
             }
             (_, "enable" | "disable") => {
                 if value.is_empty() {
-                    return Err(invalid_request(format!(
-                        "Usage: /account {verb} <label|@selector>"
+                    return Err(invalid_request(localized!(language, "Usage: /account {verb} <label|@selector>", "用法：/account {verb} <名称|@选择符>"
                     )));
                 }
-                let target = view::resolve(&pool, value).map_err(invalid_request)?;
+                let target = view::resolve(&pool, value, language).map_err(invalid_request)?;
                 let target_id = target.profile_id.clone();
                 let display_name = view::label(target);
                 let disabled = verb == "disable";
@@ -338,44 +340,43 @@ impl AccountRequestProcessor {
                     .await
                     .account_pool
                     .effective_rotation_strategy();
-                let action = if disabled { "Disabled" } else { "Enabled" };
-                Ok(format!(
-                    "{action}: {display_name}\n\n{}",
-                    view::overview(&pool, strategy)
+                let action = if disabled { language.text("Disabled", "已停用") } else { language.text("Enabled", "已启用") };
+                Ok(format!("{action}: {display_name}\n\n{}",
+                    view::overview(&pool, strategy, language)
                 ))
             }
             (_, "use" | "auto" | "retry") => {
                 let profile_id = if verb == "auto" {
-                    if !value.is_empty() { return Err(invalid_request("Usage: /account auto")); }
+                    if !value.is_empty() { return Err(invalid_request(language.text("Usage: /account auto", "用法：/account auto"))); }
                     None
                 } else {
-                    let account = view::resolve(&pool, value).map_err(invalid_request)?;
+                    let account = view::resolve(&pool, value, language).map_err(invalid_request)?;
                     if verb == "use" && matches!(account.availability, codex_app_server_protocol::AccountPoolAvailability::Exhausted { .. }) {
-                        return Err(invalid_request("This account is cooling down. Choose another account or wait for reset. If quota was reset externally, use /account retry <label|@selector> to probe again."));
+                        return Err(invalid_request(language.text("This account is cooling down. Choose another account or wait for reset. If quota was reset externally, use /account retry <label|@selector> to probe again.", "此账号正在冷却。请选其他账号或等待重置。如果额度已在外部重置，可用 /account retry <名称|@选择符> 重新探测。")));
                     }
                     Some(account.profile_id.clone())
                 };
                 self.use_account_pool_response(codex_app_server_protocol::AccountPoolUseParams { profile_id, force: verb == "retry" }).await?;
                 pool = self.get_account_pool_response().await?;
                 let label = pool.accounts.iter().find(|account| account.is_active)
-                    .map(view::label).unwrap_or_else(|| "Account".into());
-                Ok(format!("Selected: {label}\nApplies to subsequent requests; automatic failover remains enabled."))
+                    .map(view::label).unwrap_or_else(|| language.text("Account", "账号").into());
+                Ok(localized!(language, "Selected: {label}\nApplies to subsequent requests; automatic failover remains enabled.", "已选用：{label}\n对后续请求生效；额度用完时仍会自动切换。"))
             }
             (_, "settings") if value.is_empty() => {
-                Ok(view::settings(&self.load_latest_config().await.account_pool))
+                Ok(view::settings(&self.load_latest_config().await.account_pool, language))
             }
             (_, "warmup") if value.is_empty() || value == "now" || value.parse::<usize>().is_ok() => {
                 let page = if value.is_empty() || value == "now" { 1 } else {
-                    value.parse::<usize>().map_err(|_| invalid_request("Usage: /account warmup [page|now|on|off]"))?
+                    value.parse::<usize>().map_err(|_| invalid_request(language.text("Usage: /account warmup [page|now|on|off]", "用法：/account warmup [页码|now|on|off]")))?
                 };
-                view::page_accounts(&pool, page).map_err(invalid_request)?;
+                view::page_accounts(&pool, page, language).map_err(invalid_request)?;
                 let debug = self.account_pool_warmup_debug_response(
                     codex_app_server_protocol::AccountPoolWarmupDebugParams { run_now: value == "now" },
                 ).await?;
                 pool = self.get_account_pool_response().await?;
-                let text = view::warmup_status(&pool, &debug, page).map_err(invalid_request)?;
+                let text = view::warmup_status(&pool, &debug, page, language).map_err(invalid_request)?;
                 if value == "now" && !debug.pass_requested {
-                    Ok(format!("No pass requested. Enable warmup with /account warmup on first.\n\n{text}"))
+                    Ok(localized!(language, "No pass requested. Enable warmup with /account warmup on first.\n\n{text}", "未请求检查。请先用 /account warmup on 开启预热。\n\n{text}"))
                 } else { Ok(text) }
             }
             (_, "warmup" | "resume" | "wait" | "reset-credits" | "overage-credits") => {
@@ -384,7 +385,7 @@ impl AccountRequestProcessor {
                         let enabled = match value {
                             "on" => true,
                             "off" => false,
-                            _ => return Err(invalid_request(format!("Usage: /account {verb} <on|off>"))),
+                            _ => return Err(invalid_request(localized!(language, "Usage: /account {verb} <on|off>", "用法：/account {verb} <on|off>"))),
                         };
                         let key = match verb.as_str() {
                             "warmup" => "window_warmup",
@@ -396,14 +397,14 @@ impl AccountRequestProcessor {
                     }
                     "wait" => {
                         let minutes = value.parse::<u64>().ok().filter(|n| *n <= 1440)
-                            .ok_or_else(|| invalid_request("Usage: /account wait <minutes: 0..1440>"))?;
+                            .ok_or_else(|| invalid_request(language.text("Usage: /account wait <minutes: 0..1440>", "用法：/account wait <分钟：0..1440>")))?;
                         ("max_reset_wait_minutes", serde_json::json!(minutes))
                     }
                     "reset-credits" => {
                         let mode = match value {
                             "never" => "never",
                             "when-pool-exhausted" | "when_pool_exhausted" => "when_pool_exhausted",
-                            _ => return Err(invalid_request("Usage: /account reset-credits <never|when-pool-exhausted>")),
+                            _ => return Err(invalid_request(language.text("Usage: /account reset-credits <never|when-pool-exhausted>", "用法：/account reset-credits <never|when-pool-exhausted>"))),
                         };
                         ("auto_reset_credits", serde_json::json!(mode))
                     }
@@ -414,11 +415,11 @@ impl AccountRequestProcessor {
                 let effective = serde_json::to_value(&config.account_pool)
                     .map_err(|err| internal_error(err.to_string()))?;
                 let notice = if effective.get(key) == Some(&setting) {
-                    "Saved. Applies after configuration refresh."
+                    language.text("Saved. Applies after configuration refresh.", "已保存，配置刷新后生效。")
                 } else {
-                    "Saved, but overridden by higher-priority configuration."
+                    language.text("Saved, but overridden by higher-priority configuration.", "已保存，但被更高优先级的配置覆盖。")
                 };
-                Ok(format!("{notice}\n\n{}", view::settings(&config.account_pool)))
+                Ok(format!("{notice}\n\n{}", view::settings(&config.account_pool, language)))
             }
             (_, "strategy") => {
                 let strategy = match value {
@@ -427,7 +428,7 @@ impl AccountRequestProcessor {
                     "fill-first" | "fill_first" => codex_config::AccountPoolRotationStrategy::FillFirst,
                     "earliest-reset" | "earliest_reset" => codex_config::AccountPoolRotationStrategy::EarliestReset,
                     "least-used" | "least_used" => codex_config::AccountPoolRotationStrategy::LeastUsed,
-                    _ => return Err(invalid_request("Usage: /account strategy [smart|fill-first|earliest-reset|least-used]")),
+                    _ => return Err(invalid_request(language.text("Usage: /account strategy [smart|fill-first|earliest-reset|least-used]", "用法：/account strategy [smart|fill-first|earliest-reset|least-used]"))),
                 };
                 if !value.is_empty() {
                     let value = serde_json::to_value(strategy).map_err(|err| internal_error(err.to_string()))?;
@@ -435,19 +436,14 @@ impl AccountRequestProcessor {
                     self.get_account_pool_response().await?;
                     let effective = self.load_latest_config().await.account_pool.effective_rotation_strategy();
                     if effective != strategy {
-                        return Ok("Saved, but overridden by a higher-priority configuration. Use /account strategy to see the effective strategy.".into());
+                        return Ok(language.text("Saved, but overridden by a higher-priority configuration. Use /account strategy to see the effective strategy.", "已保存，但被更高优先级的配置覆盖。用 /account strategy 查看实际生效的策略。").into());
                     }
                 }
-                let name = match strategy {
-                    codex_config::AccountPoolRotationStrategy::Smart => "smart",
-                    codex_config::AccountPoolRotationStrategy::FillFirst => "fill-first",
-                    codex_config::AccountPoolRotationStrategy::EarliestReset => "earliest-reset",
-                    codex_config::AccountPoolRotationStrategy::LeastUsed => "least-used",
-                };
-                Ok(format!("Strategy: {name}\nUsed at the next automatic selection. Select now: /account auto"))
+                let name = view::strategy_name(strategy);
+                Ok(localized!(language, "Strategy: {name}\nUsed at the next automatic selection. Select now: /account auto", "策略：{name}\n下次自动选择时使用。立即选择：/account auto"))
             }
-            (_, "help") if value.is_empty() => Ok("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account auto — let the strategy select now\n/account strategy [smart|fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.".into()),
-            _ => Err(invalid_request("Unknown /account command. Use /account help.")),
+            (_, "help") if value.is_empty() => Ok(language.text("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account auto — let the strategy select now\n/account strategy [smart|fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.", "/account [en|zh] — 快捷菜单\n/account manage [en|zh-CN] — 完整账号管理\n/account overview — 账号池概览与额度条\n/account refresh [all|<名称|@选择符>] — 刷新额度\n/account list [页码] — 账号与额度\n/account show <名称|@选择符> — 账号详情\n/account use <名称|@选择符> — 选用可用账号\n/account retry <名称|@选择符> — 清除本地冷却并重新探测\n/account enable|disable <名称|@选择符> — 启用或停用账号\n/account auto — 立即按策略选择\n/account strategy [smart|fill-first|earliest-reset|least-used] — 轮换策略\n/account settings — 当前设置与命令\n/account warmup [页码|now|on|off] — 预热状态或请求检查一次\n名称含空格时加引号；重名时用 @选择符。选用账号不会永久锁定。").into()),
+            _ => Err(invalid_request(language.text("Unknown /account command. Use /account help.", "未知的 /account 命令。请用 /account help 查看。"))),
         }
     }
     async fn write_mobile_pool_setting(
