@@ -151,16 +151,16 @@ auto_reset_credit_min_wait_minutes = 60
 use_overage_credits = true
 ```
 
-| 设置                                 | 含义                                                                                                   |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `return_to_preferred`                | 优先账号冷却结束后，在新一轮开始时返回该账号。设为 `false` 可继续使用当前仍然可用的账号。              |
-| `preemptive_switch_percent`          | 新一轮开始时的提前切换阈值；任务进行中至少为 98。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。 |
-| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                                                           |
-| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                                                 |
-| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。                                 |
-| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。                                   |
-| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                                               |
-| `use_overage_credits`                | 仅当所有免费订阅窗口均耗尽后使用账号付费余额（Extra Usage）兜底，免费额度恢复后自动切回。              |
+| 设置                                 | 含义                                                                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `return_to_preferred`                | 优先账号冷却结束后，在新一轮开始时返回该账号。设为 `false` 可继续使用当前仍然可用的账号。                                   |
+| `preemptive_switch_percent`          | 提前切换阈值；默认新一轮 95、任务进行中 98，手动设置时同时作用于两者。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。 |
+| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                                                                                |
+| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                                                                      |
+| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。                                                      |
+| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。                                                        |
+| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                                                                    |
+| `use_overage_credits`                | 仅当所有免费订阅窗口均耗尽后使用账号付费余额（Extra Usage）兜底，免费额度恢复后自动切回。                                   |
 
 每项设置都可以用 CLI 命令调整：
 

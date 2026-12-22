@@ -30,7 +30,7 @@
           "type": "integer"
         },
         "preemptive_switch_percent": {
-          "description": "Rotate the active account before a hard usage-limit failure once its observed usage for any rate-limit window reaches this percentage. Defaults to 95. Within a running turn the switch waits until at least 98. Values outside the exclusive (0, 100) range disable preemptive switching.",
+          "description": "Rotate the active account before a hard usage-limit failure once its observed usage for any rate-limit window reaches this percentage. Defaults to 95 at turn start and 98 within a running turn; an explicit value applies to both. Values outside the exclusive (0, 100) range disable preemptive switching.",
           "format": "double",
           "type": "number"
         },

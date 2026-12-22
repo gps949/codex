@@ -346,9 +346,13 @@ pub(crate) fn settings(pool: &codex_config::AccountPoolConfigToml) -> String {
         .effective_preemptive_switch_percent()
         .zip(pool.effective_mid_turn_switch_percent())
         .map(|(percent, mid_turn)| {
-            format!(
-                "{percent:.0}% used ({mid_turn:.0}% while a turn runs); saved remainder stays reusable"
-            )
+            if (mid_turn - percent).abs() > f64::EPSILON {
+                format!(
+                    "{percent:.0}% used ({mid_turn:.0}% while a turn runs); saved remainder stays reusable"
+                )
+            } else {
+                format!("{percent:.0}% used; saved remainder stays reusable")
+            }
         })
         .unwrap_or_else(|| "off".into());
     let warmup = if pool.effective_window_warmup() {

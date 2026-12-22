@@ -496,6 +496,44 @@ async fn preemptive_rotation_stays_when_the_backup_only_has_paid_credits() -> an
 }
 
 #[tokio::test]
+async fn preemptive_rotation_stays_when_all_other_accounts_also_crossed_threshold()
+-> anyhow::Result<()> {
+    let (_home, execution_auth) = install_pool(&[("preferred", 0), ("backup", 10)]).await?;
+    let pool = execution_auth.account_pool().expect("installed pool");
+    let now = Utc::now();
+    let active = pool.lease()?.profile().id.clone();
+    let backup = pool
+        .snapshots()
+        .into_iter()
+        .find(|snapshot| snapshot.profile.id != active)
+        .expect("backup account")
+        .profile
+        .id;
+    for (id, used_percent) in [(&active, 96.0), (&backup, 99.0)] {
+        pool.update_rate_limits(
+            id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent,
+                    resets_at: Some(now + chrono::Duration::hours(2)),
+                    window_minutes: Some(300),
+                }),
+                observed_at: Some(now),
+                ..Default::default()
+            },
+        )?;
+    }
+    assert!(execution_auth.preemptive_rotation(95.0).is_none());
+    assert_eq!(pool.lease()?.profile().id, active);
+    assert!(
+        pool.snapshots()
+            .into_iter()
+            .all(|snapshot| snapshot.preemptive_rotation_until.is_none())
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn preemptive_rotation_uses_the_depleted_windows_own_observation() -> anyhow::Result<()> {
     for primary_observed_at in [
         Some(Utc::now() - chrono::Duration::minutes(31)),

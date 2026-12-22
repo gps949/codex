@@ -1911,7 +1911,7 @@
         "Switch before used quota (%)",
         "number",
         95,
-        "Switch before a hard limit. A running turn waits until at least 98%. Use 0 or 100 to disable this threshold.",
+        "Switch before a hard limit. Defaults to 95% at turn start and 98% while a turn runs; an explicit value applies to both. Use 0 or 100 to disable this threshold.",
         { min: 0, max: 100, step: "any", required: true },
       ],
       [

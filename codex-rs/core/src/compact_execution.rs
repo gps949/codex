@@ -35,7 +35,9 @@ use crate::failover_turn::reset_credit_rescue_message;
 use crate::failover_turn::sign_in_required_message;
 use crate::failover_turn::sync_session_rate_limits_with_active_account;
 use crate::opaque_history_migration::AccountTransitionTargetProfile;
+use crate::opaque_history_migration::history_contains_opaque_compaction;
 use crate::opaque_history_migration::preflight_account_transition;
+use crate::opaque_history_migration::select_opaque_history_owner;
 use crate::portable_compaction::PortableCompactionPolicy;
 use crate::reset_credit_rescue::try_reset_credit_rescue;
 use crate::session::session::Session;
@@ -85,13 +87,23 @@ impl LocalCompactionExecution {
                     ))
                 })?
         };
-        if api_target.is_none()
-            && mode.multi_account_enabled()
-            && let Some(threshold) = turn.config.account_pool.effective_mid_turn_switch_percent()
-            && execution_auth.preemptive_rotation(threshold).is_some()
-        {
-            execution_auth.compatibility_auth_manager().reload().await;
-            sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
+        if api_target.is_none() && mode.multi_account_enabled() {
+            let changed = if history_contains_opaque_compaction(history.annotated_items()) {
+                mode.capture_binding().ok().is_some_and(|binding| {
+                    select_opaque_history_owner(history.annotated_items(), execution_auth, &binding)
+                })
+            } else {
+                turn.config
+                    .account_pool
+                    .effective_mid_turn_switch_percent()
+                    .is_some_and(|threshold| {
+                        execution_auth.preemptive_rotation(threshold).is_some()
+                    })
+            };
+            if changed {
+                execution_auth.compatibility_auth_manager().reload().await;
+                sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
+            }
         }
         let binding = mode
             .capture_binding()

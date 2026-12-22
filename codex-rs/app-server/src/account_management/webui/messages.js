@@ -396,7 +396,7 @@
     "Most remaining quota": "优先剩余额度最多",
     "Smart follows priority, but first uses weekly quota that is about to expire. Priority order prefers lower priority numbers. Earliest reset prefers the eligible account whose quota resets first. Most remaining quota prefers the account with the most headroom across 5h and weekly limits.": "智能策略按优先级使用账号，并先用掉快到期的周额度；优先级顺序会优先选择数字较小的账号；重置优先会选择可调度账号中额度最早重置的账号；剩余额度优先会选择 5h 与周限额综合余量最多的账号。",
     "Switch before used quota (%)": "提前切换的已用额度阈值（%）",
-    "Switch before a hard limit. A running turn waits until at least 98%. Use 0 or 100 to disable this threshold.": "在硬性限额前切换账号。任务进行中至少到 98% 才切换。设为 0 或 100 可关闭此阈值。",
+    "Switch before a hard limit. Defaults to 95% at turn start and 98% while a turn runs; an explicit value applies to both. Use 0 or 100 to disable this threshold.": "在硬性限额前切换账号。默认新一轮 95%、任务进行中 98%；手动设置时同时作用于两者。设为 0 或 100 可关闭此阈值。",
     "Return to the preferred account": "返回首选账号",
     "Return to the lowest priority account when its cooldown expires.": "冷却结束后返回优先级数字最小的账号。",
     "Warm up standby windows": "预热备用账号额度窗口",

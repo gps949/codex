@@ -537,20 +537,27 @@ impl AccountPool {
             // account immediately whenever any free subscription headroom becomes available.
             let active_using_overage = active_tier == AccountSelectionTier::OverageCredits;
             let smart = state.rotation_strategy == AccountPoolRotationStrategy::Smart;
-            let quota_expiring = |id: &AccountProfileId| {
-                smart
-                    && state
+            let active_expiring = smart
+                .then(|| {
+                    state
                         .accounts
-                        .get(id)
-                        .is_some_and(|account| expiring_weekly_reset(account, &now).is_some())
-            };
-            let may_move = point == LeasePoint::TurnStart && !quota_expiring(&active_id);
+                        .get(&active_id)
+                        .and_then(|account| expiring_weekly_reset(account, &now))
+                })
+                .flatten();
+            let at_turn_start = point == LeasePoint::TurnStart;
             // Smart rotation treats a lower-priority account as temporary however it was chosen.
-            let preferred_return_due = may_move
+            // Keep an active FreeHeadroom account that is spending expiring weekly quota instead
+            // of returning to a non-expiring preferred account, while still allowing a move to an
+            // even more urgent expiring account or leaving a parked/overage account for free quota.
+            let active_holds_expiring =
+                active_tier == AccountSelectionTier::FreeHeadroom && active_expiring.is_some();
+            let preferred_return_due = at_turn_start
+                && !active_holds_expiring
                 && state.return_to_preferred
                 && (smart || state.pending_return_to_preferred);
             let consider_preferred = !state.manual_selection
-                && (active_using_overage || preferred_return_due || (may_move && smart));
+                && (active_using_overage || preferred_return_due || (at_turn_start && smart));
             let preferred = consider_preferred
                 .then(|| select_eligible_account(&state, &now))
                 .flatten()
@@ -559,17 +566,34 @@ impl AccountPool {
                         && state.accounts.get(preferred_id).is_some_and(|account| {
                             let candidate_tier =
                                 account_selection_tier(account, state.use_overage_credits, &now);
+                            let candidate_expiring = smart
+                                .then(|| expiring_weekly_reset(account, &now))
+                                .flatten();
+                            let better_free_tier = at_turn_start
+                                && active_tier > AccountSelectionTier::FreeHeadroom
+                                && candidate_tier == AccountSelectionTier::FreeHeadroom;
+                            let more_urgent_expiring = at_turn_start
+                                && candidate_tier == AccountSelectionTier::FreeHeadroom
+                                && match (active_expiring, candidate_expiring) {
+                                    (None, Some(_)) => true,
+                                    (Some(active_reset), Some(candidate_reset)) => {
+                                        candidate_reset < active_reset
+                                            || (candidate_reset == active_reset
+                                                && account.profile.priority < active_priority)
+                                    }
+                                    (_, None) => false,
+                                };
                             (active_using_overage
                                 && candidate_tier < AccountSelectionTier::OverageCredits)
                                 || (preferred_return_due
+                                    && candidate_tier <= active_tier
                                     && account.profile.priority < active_priority)
-                                || (may_move
-                                    && candidate_tier == AccountSelectionTier::FreeHeadroom
-                                    && quota_expiring(preferred_id))
+                                || better_free_tier
+                                || more_urgent_expiring
                         })
                 });
             let selected_id = preferred.unwrap_or(active_id);
-            if may_move {
+            if at_turn_start && !active_holds_expiring {
                 // Preferred return was evaluated against the current eligible set.
                 state.pending_return_to_preferred = false;
             }
@@ -1654,22 +1678,48 @@ fn select_smart(
 fn expiring_weekly_reset(account: &ManagedAccount, now: &DateTime<Utc>) -> Option<DateTime<Utc>> {
     const FULL_QUOTA_LEAD_MINUTES: f64 = 48.0 * 60.0;
     const MIN_REMAINING_PERCENT: f64 = 10.0;
-    // Some plans report weekly quota as the primary window.
-    let is_long = |window: &&AccountRateLimitWindow| {
+    const MIN_WEEKLY_WINDOW_MINUTES: i64 = 3 * 24 * 60;
+    const IDLE_OBSERVATION_FRESH_HOURS: i64 = 12;
+    // Some plans report weekly quota as the primary window. Require multi-day windows when
+    // duration is known so a 24h daily window does not trigger a 48h weekly lead time.
+    let is_weekly = |window: &&AccountRateLimitWindow| {
         window
             .window_minutes
-            .is_some_and(|minutes| minutes >= 24 * 60)
+            .is_some_and(|minutes| minutes >= MIN_WEEKLY_WINDOW_MINUTES)
     };
     let limits = &account.rate_limits;
-    let window = limits.primary.as_ref().filter(is_long).or_else(|| {
-        limits
-            .secondary
-            .as_ref()
-            .filter(|window| window.window_minutes.is_none() || is_long(window))
-    })?;
+    let (window, observed_at) = limits
+        .primary
+        .as_ref()
+        .filter(is_weekly)
+        .map(|primary| (primary, limits.primary_observed_at()))
+        .or_else(|| {
+            limits
+                .secondary
+                .as_ref()
+                .filter(|window| window.window_minutes.is_none() || is_weekly(window))
+                .map(|secondary| (secondary, limits.secondary_observed_at()))
+        })?;
+    if !window.used_percent.is_finite() {
+        return None;
+    }
     let resets_at = window.resets_at.filter(|reset| reset > now)?;
+    // An idle 0% window may carry an old `observed_at + 7d` timestamp rather than a ticking
+    // countdown; only treat a 0% window as expiring when its observation is recent.
+    if window.used_percent <= 0.0 {
+        let observed = observed_at.filter(|at| *at <= *now)?;
+        if *now - observed > chrono::Duration::hours(IDLE_OBSERVATION_FRESH_HOURS) {
+            return None;
+        }
+    }
     let remaining = 100.0 - window.used_percent.clamp(0.0, 100.0);
-    let lead = FULL_QUOTA_LEAD_MINUTES * remaining / 100.0;
+    let max_lead = window
+        .window_minutes
+        .filter(|&minutes| minutes > 0)
+        .map_or(FULL_QUOTA_LEAD_MINUTES, |minutes| {
+            FULL_QUOTA_LEAD_MINUTES.min(minutes as f64 / 2.0)
+        });
+    let lead = max_lead * remaining / 100.0;
     (remaining >= MIN_REMAINING_PERCENT && (resets_at - *now).num_minutes() as f64 <= lead)
         .then_some(resets_at)
 }
@@ -3630,6 +3680,133 @@ mod tests {
 
         pool.activate(&preferred.id).expect("manual selection");
         assert!(!pool.select_history_owner(&other.id));
+    }
+
+    #[tokio::test]
+    async fn smart_rotation_prefers_more_urgent_expiring_account_and_leaves_parked_accounts() {
+        let pool = AccountPool::new();
+        pool.set_rotation_strategy(AccountPoolRotationStrategy::Smart);
+        let preferred = profile("preferred", 0);
+        let soon = profile("soon", 10);
+        let sooner = profile("sooner", 20);
+        for account in [&preferred, &soon, &sooner] {
+            pool.register(
+                account.clone(),
+                test_auth_manager(&account.credential_home).await,
+            )
+            .expect("register account");
+        }
+        let now = Utc::now();
+        let observe_weekly = |id: &AccountProfileId, used_percent: f64, resets_in: Duration| {
+            pool.update_rate_limits(
+                id,
+                AccountRateLimits {
+                    secondary: Some(AccountRateLimitWindow {
+                        used_percent,
+                        resets_at: Some(now + resets_in),
+                        window_minutes: Some(10_080),
+                    }),
+                    observed_at: Some(now),
+                    ..Default::default()
+                },
+            )
+            .expect("record quota");
+        };
+        observe_weekly(&preferred.id, 30.0, Duration::days(5));
+        observe_weekly(&soon.id, 50.0, Duration::hours(20));
+        assert_eq!(
+            pool.lease_for_new_turn().expect("pick soon").profile().id,
+            soon.id
+        );
+
+        // An account with an even closer weekly reset takes over at the next turn without
+        // waiting for the currently active expiring account to drop below 10%.
+        observe_weekly(&sooner.id, 50.0, Duration::hours(5));
+        assert_eq!(
+            pool.lease_for_new_turn().expect("pick sooner").profile().id,
+            sooner.id
+        );
+        assert_eq!(
+            pool.lease_for_new_turn()
+                .expect("stay on sooner")
+                .profile()
+                .id,
+            sooner.id
+        );
+
+        // If an expiring account is preemptively parked (e.g. 5h window near limit) and was used
+        // as fallback, recovering free headroom on another account still takes over next turn.
+        let sooner_lease = pool.lease().expect("sooner lease");
+        pool.rotate_preemptively(&sooner_lease, now + Duration::hours(2))
+            .expect("park sooner");
+        let soon_lease = pool.lease().expect("soon lease");
+        pool.rotate_preemptively(&soon_lease, now + Duration::hours(2))
+            .expect("park soon");
+        let preferred_lease = pool.lease().expect("preferred lease");
+        pool.mark_exhausted(&preferred_lease, Some(now + Duration::milliseconds(50)))
+            .expect("exhaust preferred to fall back to parked sooner");
+        assert_eq!(pool.lease().expect("fallback").profile().id, sooner.id);
+
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert_eq!(
+            pool.lease_for_new_turn()
+                .expect("leave parked expiring account for free headroom")
+                .profile()
+                .id,
+            preferred.id
+        );
+    }
+
+    #[tokio::test]
+    async fn smart_rotation_ignores_stale_idle_weekly_and_daily_windows() {
+        let pool = AccountPool::new();
+        pool.set_rotation_strategy(AccountPoolRotationStrategy::Smart);
+        let preferred = profile("preferred", 0);
+        let stale_idle = profile("stale-idle", 10);
+        let daily = profile("daily", 20);
+        for account in [&preferred, &stale_idle, &daily] {
+            pool.register(
+                account.clone(),
+                test_auth_manager(&account.credential_home).await,
+            )
+            .expect("register account");
+        }
+        let now = Utc::now();
+        // A 0% window observed 5 days ago likely carried a sliding `observed_at + 7d` reset.
+        pool.update_rate_limits(
+            &stale_idle.id,
+            AccountRateLimits {
+                secondary: Some(AccountRateLimitWindow {
+                    used_percent: 0.0,
+                    resets_at: Some(now + Duration::hours(20)),
+                    window_minutes: Some(10_080),
+                }),
+                observed_at: Some(now - Duration::days(5)),
+                ..Default::default()
+            },
+        )
+        .expect("record stale idle weekly");
+        // A 24h daily window must not use the 48h weekly lead time.
+        pool.update_rate_limits(
+            &daily.id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 20.0,
+                    resets_at: Some(now + Duration::hours(20)),
+                    window_minutes: Some(24 * 60),
+                }),
+                observed_at: Some(now),
+                ..Default::default()
+            },
+        )
+        .expect("record daily window");
+        assert_eq!(
+            pool.lease_for_new_turn()
+                .expect("stay on preferred")
+                .profile()
+                .id,
+            preferred.id
+        );
     }
 
     #[tokio::test]

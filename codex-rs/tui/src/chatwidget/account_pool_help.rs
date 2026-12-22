@@ -10,8 +10,11 @@ pub(super) fn items(config: &AccountPoolConfigToml) -> Vec<SelectionItem> {
         .effective_preemptive_switch_percent()
         .zip(config.effective_mid_turn_switch_percent())
     {
-        Some((percent, mid_turn)) => format!(
+        Some((percent, mid_turn)) if (mid_turn - percent).abs() > f64::EPSILON => format!(
             "Switch near {percent:.0}% used, or {mid_turn:.0}% while a turn is running. Keep the remaining quota in reserve and use it when other accounts are empty."
+        ),
+        Some((percent, _)) => format!(
+            "Switch near {percent:.0}% used. Keep the remaining quota in reserve and use it when other accounts are empty."
         ),
         None => "Switch after a usage limit. Use all eligible accounts before waiting.".to_string(),
     };

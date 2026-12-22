@@ -151,16 +151,16 @@ auto_reset_credit_min_wait_minutes = 60
 use_overage_credits = true
 ```
 
-| Setting                              | Meaning                                                                                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `return_to_preferred`                | Return to a lower-priority-number account when a new turn starts after its cooldown. Set `false` to stay with the current eligible account. |
-| `preemptive_switch_percent`          | Early rotation threshold at turn start; at least 98 during a turn. Set `0` to disable early rotation; hard-limit failover stays enabled.    |
-| `window_warmup_interval_minutes`     | Cadence for background warmup passes; values below 5 are clamped to 5.                                                                      |
-| `resume_after_reset`                 | Enable cancellable waiting for an exhausted pooled turn.                                                                                    |
-| `max_reset_wait_minutes`             | Cumulative waiting allowance for one turn across retries and sampling steps, capped at 1440 minutes; `0` disables waiting.                  |
-| `auto_reset_credits`                 | `never` saves credits; `when_pool_exhausted` enables the rule described above.                                                              |
-| `auto_reset_credit_min_wait_minutes` | Skip automatic redemption when a natural reset is within this many minutes.                                                                 |
-| `use_overage_credits`                | Use paid account credits (Extra Usage) only after all free subscription windows exhaust; return automatically on recovery.                  |
+| Setting                              | Meaning                                                                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `return_to_preferred`                | Return to a lower-priority-number account when a new turn starts after its cooldown. Set `false` to stay with the current eligible account.                                                 |
+| `preemptive_switch_percent`          | Early rotation threshold; defaults to 95 at turn start and 98 during a turn, while an explicit value applies to both. Set `0` to disable early rotation; hard-limit failover stays enabled. |
+| `window_warmup_interval_minutes`     | Cadence for background warmup passes; values below 5 are clamped to 5.                                                                                                                      |
+| `resume_after_reset`                 | Enable cancellable waiting for an exhausted pooled turn.                                                                                                                                    |
+| `max_reset_wait_minutes`             | Cumulative waiting allowance for one turn across retries and sampling steps, capped at 1440 minutes; `0` disables waiting.                                                                  |
+| `auto_reset_credits`                 | `never` saves credits; `when_pool_exhausted` enables the rule described above.                                                                                                              |
+| `auto_reset_credit_min_wait_minutes` | Skip automatic redemption when a natural reset is within this many minutes.                                                                                                                 |
+| `use_overage_credits`                | Use paid account credits (Extra Usage) only after all free subscription windows exhaust; return automatically on recovery.                                                                  |
 
 Each setting also has a CLI setter:
 
