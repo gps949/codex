@@ -27,6 +27,7 @@ use crate::tools::code_mode::execute_spec::create_code_mode_tool;
 use crate::tools::code_mode::wait_spec::create_wait_tool;
 use crate::tools::handlers::apply_patch_spec::create_apply_patch_freeform_tool;
 use crate::tools::handlers::plan_spec::create_update_plan_tool;
+use crate::tools::handlers::shell_spec::ShellToolContext;
 use crate::tools::handlers::shell_spec::create_exec_command_tool;
 use crate::tools::handlers::shell_spec::create_write_stdin_tool;
 use crate::tools::handlers::unified_exec::ExecCommandHandlerOptions;
@@ -136,12 +137,15 @@ fn warmup_tool_specs(model_info: &ModelInfo) -> Arc<[ToolSpec]> {
             ])
         }
         Some(ToolMode::Direct) | None => Arc::from([
-            create_exec_command_tool(ExecCommandHandlerOptions {
-                allow_tty: true,
-                include_windows_shell_guidance: cfg!(windows),
-                ..Default::default()
-            }),
-            create_write_stdin_tool(),
+            create_exec_command_tool(
+                ExecCommandHandlerOptions {
+                    allow_tty: true,
+                    include_windows_shell_guidance: cfg!(windows),
+                    ..Default::default()
+                },
+                ShellToolContext::Direct,
+            ),
+            create_write_stdin_tool(ShellToolContext::Direct),
             create_apply_patch_freeform_tool(/*include_environment_id*/ false),
             create_update_plan_tool(),
             create_view_image_tool(ViewImageToolOptions {

@@ -1723,6 +1723,9 @@ impl TestAppServer {
             })
             .await?;
 
+        if let JSONRPCMessage::Error(err) = message {
+            anyhow::bail!("{}: {}", err.error.code, err.error.message);
+        }
         let JSONRPCMessage::Response(response) = message else {
             unreachable!("expected JSONRPCMessage::Response, got {message:?}");
         };
@@ -1917,7 +1920,7 @@ impl TestAppServer {
 
     fn message_request_id(message: &JSONRPCMessage) -> Option<&RequestId> {
         match message {
-            JSONRPCMessage::Request(request) => Some(&request.id),
+            JSONRPCMessage::Request(_) => None,
             JSONRPCMessage::Response(response) => Some(&response.id),
             JSONRPCMessage::Error(err) => Some(&err.id),
             JSONRPCMessage::Notification(_) => None,

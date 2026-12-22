@@ -13,7 +13,6 @@ use crate::state::TaskKind;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_protocol::error::CodexErr;
-use codex_user_input::ResolvedUserInput;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Default)]
@@ -117,15 +116,7 @@ impl SessionTask for CompactTask {
                     },
                     /*manual*/ true,
                 );
-                let input = vec![ResolvedUserInput::text(
-                    ctx.config
-                        .compact_prompt
-                        .as_deref()
-                        .unwrap_or(crate::compact::SUMMARIZATION_PROMPT)
-                        .to_string(),
-                )];
-                crate::compact::run_compact_task(session.clone(), step_context, world_state, input)
-                    .await
+                crate::compact::run_compact_task(session.clone(), step_context, world_state).await
             }
         };
         if let Err(err) = result {

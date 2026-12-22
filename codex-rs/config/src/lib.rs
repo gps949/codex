@@ -60,6 +60,7 @@ mod tui_keymap;
 mod tui_mouse_scroll;
 mod tui_rendering;
 pub mod types;
+mod workspace_announcements;
 
 pub const CONFIG_TOML_FILE: &str = "config.toml";
 
@@ -252,6 +253,7 @@ pub use requirements_layers::compose_requirements_for_hostname;
 pub use shell_environment_policy::validate_shell_environment_policy_filter_config;
 pub use skills_config::BundledSkillsConfig;
 pub use skills_config::ScopedSkillsConfig;
+pub use skills_config::SkillCatalogLayout;
 pub use skills_config::SkillConfig;
 pub use skills_config::SkillConfigRule;
 pub use skills_config::SkillConfigRuleSelector;
@@ -276,6 +278,7 @@ pub use thread_config::ThreadConfigLoaderFuture;
 pub use thread_config::ThreadConfigSource;
 pub use thread_config::UserThreadConfig;
 pub use toml::Value as TomlValue;
+pub use workspace_announcements::WorkspaceAnnouncementToml;
 
 pub use model_routing::ModelRoutingConfigToml;
 pub use model_routing::ModelRoutingMode;

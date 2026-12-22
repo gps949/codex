@@ -80,6 +80,11 @@ branch; a merge resolves conflicts once and keeps history append-only):
 3. `git merge rust-vX.Y.Z` — resolve conflicts once (usually only in
    `core/src/session/turn.rs`; the fork's insertions are marked by
    `execution_auth` / `failover` identifiers).
+   Merge sync PRs with a merge commit, never squash. A squashed sync leaves no
+   upstream ancestry, so the next merge reports hundreds of false conflicts. If
+   that happened, take the tree from
+   `git merge-tree --write-tree --merge-base=<previous tag> HEAD <new tag>` and
+   record both parents.
 4. Verify:
    - `cargo check -p codex-login -p codex-core -p codex-app-server-protocol -p codex-app-server -p codex-cli`
    - `just test -p codex-login && just test -p codex-config`

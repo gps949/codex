@@ -1,6 +1,7 @@
 use super::bedrock_auth::BedrockProviderConfig;
 use super::bedrock_auth::clear_user_model_provider_if_bedrock;
 use super::bedrock_auth::prepare_bedrock_provider;
+use super::config_processor::ReloadScope;
 use super::config_processor::map_error as map_config_error;
 use super::config_processor::refresh_guardian_policy;
 use super::*;
@@ -33,6 +34,7 @@ use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::ThreadId;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
+mod account_switching_policy;
 mod backend_client;
 mod bedrock_gov_cloud;
 mod bedrock_setup;
@@ -796,6 +798,7 @@ impl AccountRequestProcessor {
         }
 
         let mut opts = LoginServerOptions {
+            saved_accounts: self.auth_manager.saved_account_policy(),
             open_browser: false,
             codex_streamlined_login,
             login_success_page,
@@ -1160,7 +1163,8 @@ impl AccountRequestProcessor {
             payload.error = Some(error.to_string());
         }
         if logged_in && auth_changes.borrow().owner_generation == owner_generation {
-            refresh_guardian_policy(&self.thread_manager).await;
+            refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All)
+                .await;
         }
         if logged_in && auth_changes.borrow().owner_generation == owner_generation {
             Self::maybe_refresh_plugin_caches_for_current_config(
@@ -1246,7 +1250,7 @@ impl AccountRequestProcessor {
         } else {
             LogoutCredentials::Revoke
         };
-        let config = logout_configured_account(
+        let (config, _) = logout_configured_account(
             &self.config_manager,
             &self.auth_manager,
             &self.config,
@@ -1268,7 +1272,7 @@ impl AccountRequestProcessor {
         self.model_catalog.invalidate().await;
         *self.workspace_routing.lock().await = None;
 
-        refresh_guardian_policy(&self.thread_manager).await;
+        refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All).await;
         Self::maybe_refresh_plugin_caches_for_current_config(
             &self.config_manager,
             &self.thread_manager,
@@ -1626,12 +1630,7 @@ impl AccountRequestProcessor {
                 return usage::read(&config, Arc::clone(&self.auth_manager)).await;
             }
             if !provider_uses_first_party_auth_path(&config.model_provider) {
-                let mut error = invalid_request(format!(
-                    "usage is unavailable for model provider `{}`",
-                    config.model_provider_id
-                ));
-                error.data = Some(serde_json::json!({ "reason": "usageUnavailable" }));
-                return Err(error);
+                return Err(usage::unavailable(&config.model_provider_id));
             }
         }
 
@@ -2307,81 +2306,155 @@ pub(crate) enum LogoutCredentials {
     PreservePool,
 }
 
+/// Local logout can succeed even when an enterprise grant could not be cleared.
+pub struct LogoutOutcome {
+    pub logged_out: bool,
+    pub enterprise_cleanup_failed: bool,
+}
+
+/// Personal tokens and agent identities can own enterprise grants without a saved ChatGPT login.
+pub(crate) async fn logout_single_account(
+    config: &Config,
+    auth: Option<&CodexAuth>,
+) -> std::io::Result<LogoutOutcome> {
+    let guard = match enterprise_logout_key(auth, Some(config)) {
+        Some(key) => key.lock().await,
+        None => Ok(None),
+    };
+    let logged_out = codex_login::logout_with_revoke(
+        &config.codex_home,
+        config.cli_auth_credentials_store_mode,
+        config.auth_keyring_backend_kind(),
+        &config.auth_route_config(),
+    )
+    .await?;
+    Ok(LogoutOutcome {
+        logged_out,
+        enterprise_cleanup_failed: clear_enterprise_authorization(guard).is_err(),
+    })
+}
+
 /// Clear enterprise authorization using current policy, preserving enrolled inference credentials.
 pub(crate) async fn logout_configured_account(
     config_manager: &ConfigManager,
     auth_manager: &Arc<AuthManager>,
     fallback_config: &Config,
-    credentials: LogoutCredentials,
-) -> Result<Config, JSONRPCErrorError> {
+    logout_credentials: LogoutCredentials,
+) -> Result<(Config, LogoutOutcome), JSONRPCErrorError> {
     // Another process may have changed the persisted workspace. Reload both
     // account authority and its policy before selecting a grant to remove.
     auth_manager
         .reload_with_cached_auth()
         .await
         .map_err(|err| internal_error(format!("logout failed: {err}")))?;
-    config_manager
-        .update_managed_config_loader(Arc::clone(auth_manager), fallback_config)
-        .await;
+    // Preserving the pool keeps every saved login, so only the active grant is cleared.
+    let inactive = match logout_credentials {
+        LogoutCredentials::Revoke => auth_manager.inactive_accounts_for_logout().await,
+        LogoutCredentials::PreservePool => Vec::new(),
+    };
     let config = config_manager
-        .load_latest_config(/*fallback_cwd*/ None)
+        .load_account_logout_config(auth_manager, /*inactive*/ None, fallback_config)
         .await;
-    let scope = ema_auth_scope(auth_manager.auth_cached().as_ref());
-    let enterprise_policy_failed = scope.is_some() && config.is_err();
-    // Startup policy may belong to another workspace. Never use that fallback
-    // to select a credential; a policy failure must not block primary logout.
-    let enterprise_grant = config.as_ref().ok().and_then(|config| {
-        scope
-            .as_ref()
-            .zip(config.mcp_enterprise_managed_auth.as_ref())
-            .map(|(scope, profile)| {
-                (
-                    profile.idp.credential_name(scope),
-                    profile.idp.issuer.clone(),
-                    config.auth_keyring_backend_kind(),
-                )
-            })
-    });
+    let mut credentials = Vec::new();
+    if let Some(key) =
+        enterprise_logout_key(auth_manager.auth_cached().as_ref(), config.as_ref().ok())
+    {
+        credentials.push(key);
+    }
+    for auth in &inactive {
+        let saved_config = config_manager
+            .load_account_logout_config(auth_manager, Some(auth.clone()), fallback_config)
+            .await;
+        if let Some(key) = enterprise_logout_key(Some(auth), saved_config.as_ref().ok()) {
+            credentials.push(key);
+        }
+    }
+    // Separate processes can have different active accounts. Always take IdP locks in the same order.
+    credentials.sort_by(|left, right| left.name.cmp(&right.name));
+    credentials.dedup_by(|left, right| left.name == right.name);
+    let mut enterprise_guards = Vec::new();
+    for credential in credentials {
+        enterprise_guards.push(credential.lock().await);
+    }
     let config = config.unwrap_or_else(|_| fallback_config.clone());
 
-    // Retain the credential lock through primary logout. Otherwise a second
-    // process can commit after deletion but before the account is removed.
-    let enterprise_guard =
-        if let Some((credential_name, issuer, keyring_backend)) = enterprise_grant {
-            EnterpriseOAuthCredentialGuard::acquire_for_logout(
-                &credential_name,
-                &issuer,
-                config.mcp_oauth_credentials_store_mode,
-                keyring_backend,
-            )
+    let logged_out = match logout_credentials {
+        LogoutCredentials::Revoke => auth_manager
+            .logout_with_inactive_accounts(inactive)
             .await
-        } else {
-            Ok(None)
-        };
-    let cleanup_failed = match &enterprise_guard {
-        Ok(Some(guard)) => guard.delete_tokens().is_err(),
-        Ok(None) => false,
-        Err(_) => true,
-    };
-    if enterprise_policy_failed || cleanup_failed {
-        tracing::warn!("Failed to remove enterprise authorization; continuing account logout");
-    }
-
-    match credentials {
-        LogoutCredentials::Revoke => {
-            auth_manager
-                .logout_with_revoke()
-                .await
-                .map_err(|err| internal_error(format!("logout failed: {err}")))?;
-        }
+            .map_err(|err| internal_error(format!("logout failed: {err}")))?,
         LogoutCredentials::PreservePool => {
             codex_login::AccountPoolRuntime::suspend_home(&config.codex_home)
                 .map_err(|err| internal_error(format!("failed to suspend account pool: {err}")))?;
             auth_manager.suspend_pool_auth();
+            true
         }
+    };
+    let mut enterprise_cleanup_failed = false;
+    for guard in enterprise_guards {
+        enterprise_cleanup_failed |= clear_enterprise_authorization(guard).is_err();
     }
-    drop(enterprise_guard);
-    Ok(config)
+    Ok((
+        config,
+        LogoutOutcome {
+            logged_out,
+            enterprise_cleanup_failed,
+        },
+    ))
+}
+
+struct EnterpriseLogoutKey {
+    name: String,
+    issuer: String,
+    backend: codex_config::types::AuthKeyringBackendKind,
+    store_mode: codex_config::types::OAuthCredentialsStoreMode,
+}
+
+fn enterprise_logout_key(
+    auth: Option<&CodexAuth>,
+    config: Option<&Config>,
+) -> Option<EnterpriseLogoutKey> {
+    let scope = ema_auth_scope(auth)?;
+    let Some(config) = config else {
+        tracing::warn!("Failed to load enterprise policy; continuing account logout");
+        return None;
+    };
+    let profile = config.mcp_enterprise_managed_auth.as_ref()?;
+    Some(EnterpriseLogoutKey {
+        name: profile.idp.credential_name(&scope),
+        issuer: profile.idp.issuer.to_string(),
+        backend: config.auth_keyring_backend_kind(),
+        store_mode: config.mcp_oauth_credentials_store_mode,
+    })
+}
+
+impl EnterpriseLogoutKey {
+    /// Keep this account/IdP lock until its primary credential is removed.
+    async fn lock(&self) -> anyhow::Result<Option<EnterpriseOAuthCredentialGuard>> {
+        EnterpriseOAuthCredentialGuard::acquire_for_logout(
+            &self.name,
+            &self.issuer,
+            self.store_mode,
+            self.backend,
+        )
+        .await
+    }
+}
+
+/// Delete the selected IdP grant only after its primary credential removal has committed.
+fn clear_enterprise_authorization(
+    guard: anyhow::Result<Option<EnterpriseOAuthCredentialGuard>>,
+) -> anyhow::Result<()> {
+    guard
+        .and_then(|guard| {
+            if let Some(guard) = guard {
+                guard.delete_tokens()?;
+            }
+            Ok(())
+        })
+        .inspect_err(|_| {
+            tracing::warn!("Failed to remove enterprise authorization after account logout")
+        })
 }
 
 /// Discard account-scoped cloud and provider settings after account sign-out.

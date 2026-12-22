@@ -7,6 +7,7 @@ use codex_config::types::AuthCredentialsStoreMode;
 
 use crate::auth::AuthDotJson;
 use crate::auth::AuthKeyringBackendKind;
+use crate::auth::SavedAccountPolicy;
 
 const CREDENTIAL_VERSION_FILE: &str = ".account-credentials-version";
 
@@ -18,8 +19,24 @@ pub(crate) fn save_login_auth(
     store_mode: AuthCredentialsStoreMode,
     keyring_backend: AuthKeyringBackendKind,
 ) -> io::Result<()> {
+    save_login_auth_with_policy(
+        home,
+        auth,
+        store_mode,
+        keyring_backend,
+        SavedAccountPolicy::default(),
+    )
+}
+
+pub(crate) fn save_login_auth_with_policy(
+    home: &Path,
+    auth: &AuthDotJson,
+    store_mode: AuthCredentialsStoreMode,
+    keyring_backend: AuthKeyringBackendKind,
+    saved_accounts: SavedAccountPolicy,
+) -> io::Result<()> {
     let _lock = crate::account_file::refresh_lock(home)?;
-    crate::auth::save_auth(home, auth, store_mode, keyring_backend)?;
+    crate::auth::save_auth_with_policy(home, auth, store_mode, keyring_backend, saved_accounts)?;
     let version = format!("{:032x}", rand::random::<u128>());
     std::fs::write(home.join(CREDENTIAL_VERSION_FILE), version)
 }

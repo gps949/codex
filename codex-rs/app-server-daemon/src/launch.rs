@@ -1,6 +1,7 @@
 //! Invocation overrides apply on fresh starts or explicitly confirmed managed restarts.
 //! The lifecycle lock serializes persistence against other clients and updates.
 
+use crate::Caller;
 use crate::Daemon;
 use crate::LifecycleOutput;
 use crate::RunningDaemonPolicy;
@@ -14,33 +15,44 @@ use std::collections::BTreeMap;
 /// Callers must check the running server's configuration before using it.
 /// Startup diagnostics go to tracing, so a caller with a live TUI can keep rendering.
 pub async fn start_with_features(features: &BTreeMap<String, bool>) -> Result<LifecycleOutput> {
-    start_with_features_classified(features)
-        .await
-        .map_err(|err| err.error)
+    start_with_saved_features(
+        features,
+        Caller::FeatureAwareCommand,
+        RunningDaemonPolicy::Refresh,
+    )
+    .await
+    .map_err(|err| err.error)
 }
 
 /// Start a missing daemon with its saved settings, or reuse a running server.
 /// Attaching from the TUI leaves the running daemon and its updater alone.
 pub async fn start_for_tui() -> Result<LifecycleOutput, StartError> {
-    start_with_policy(&BTreeMap::new(), RunningDaemonPolicy::Reuse).await
+    start_with_saved_features(
+        &BTreeMap::new(),
+        Caller::TuiAutoStart,
+        RunningDaemonPolicy::Reuse,
+    )
+    .await
 }
 
 /// Start the daemon and return classified startup failures.
+/// On reuse, reports the running server's version and omits the installed binary's version.
 pub async fn start_with_features_classified(
     features: &BTreeMap<String, bool>,
 ) -> Result<LifecycleOutput, StartError> {
-    start_with_policy(features, RunningDaemonPolicy::Refresh).await
+    start_with_saved_features(features, Caller::TuiAutoStart, RunningDaemonPolicy::Refresh).await
 }
 
-async fn start_with_policy(
+async fn start_with_saved_features(
     features: &BTreeMap<String, bool>,
+    caller: Caller,
     running_daemon_policy: RunningDaemonPolicy,
 ) -> Result<LifecycleOutput, StartError> {
     ensure_supported_platform().map_err(StartError::at("preflight"))?;
     #[cfg(windows)]
     crate::backend::windows::ensure_not_elevated().map_err(StartError::at("preflight"))?;
     let mut daemon = Daemon::from_environment().map_err(StartError::at("environment"))?;
-    daemon.log_diagnostics = true;
+    daemon.caller = caller;
     let _operation_lock = daemon
         .acquire_operation_lock()
         .await

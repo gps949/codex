@@ -276,7 +276,7 @@ pub(crate) async fn activate_api_target(
     let step = sess
         .capture_step_context(Arc::clone(&rebound), cancellation)
         .await?;
-    sess.record_context_updates_and_set_reference_context_item(step.as_ref())
+    sess.record_step_context(step.as_ref(), /*with_input*/ false)
         .await?;
     sess.send_event(&rebound, EventMsg::Warning(WarningEvent {
         message: format!("Subscription quota recovery is exhausted. Continuing this turn on API account `{}` with model `{}`; API usage may be billed.", target.profile_id, target.model_info.slug),

@@ -375,6 +375,18 @@ mod tests {
     }
 
     #[test]
+    fn fork_account_settings_remain_overridable() {
+        let overrides = CliConfigOverrides {
+            raw_overrides: vec![
+                "account_pool.rotation_strategy=fill_first".to_string(),
+                "decision_advisor.mode=off".to_string(),
+                "model_routing.mode=off".to_string(),
+            ],
+        };
+        overrides.legacy_keys().expect("fork settings are accepted");
+    }
+
+    #[test]
     fn parses_inline_table() {
         let v = parse_toml_value("{a = 1, b = 2}").expect("parse");
         let tbl = v.as_table().expect("table");
