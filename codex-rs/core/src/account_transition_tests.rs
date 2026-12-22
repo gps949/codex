@@ -42,6 +42,21 @@ fn unattributed_message(role: &str, suffix: &str, content_kind: &str) -> Respons
     }
 }
 
+impl AccountHistoryTransition {
+    pub(crate) fn prepare_for_request(
+        &self,
+        history: Vec<ResponseItemEnvelope>,
+    ) -> Result<(Vec<ResponseItem>, AccountHistoryTransitionStats), AccountHistoryTransitionError>
+    {
+        let (history, stats) = self.prepare_annotated(history)?;
+        let items = history
+            .into_iter()
+            .map(ResponseItemEnvelope::into_item)
+            .collect();
+        Ok((items, stats))
+    }
+}
+
 fn reasoning_commentary(text: &str) -> ResponseItem {
     ResponseItem::Message {
         encrypted_content: None,

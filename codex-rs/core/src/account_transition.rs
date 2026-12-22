@@ -140,20 +140,8 @@ impl AccountHistoryTransition {
     /// server accepts it once, then refuses to continue the response that contains it. Summaries
     /// from the unfinished turn become assistant commentary. Finished turns already carry their
     /// conclusions in messages and tool results.
-    pub(crate) fn prepare_for_request(
-        &self,
-        history: Vec<ResponseItemEnvelope>,
-    ) -> Result<(Vec<ResponseItem>, AccountHistoryTransitionStats), AccountHistoryTransitionError>
-    {
-        let (history, stats) = self.prepare_annotated(history)?;
-        let items = history
-            .into_iter()
-            .map(ResponseItemEnvelope::into_item)
-            .collect();
-        Ok((items, stats))
-    }
-
-    /// Like [`Self::prepare_for_request`], keeping each surviving item's harness metadata.
+    ///
+    /// Surviving items keep their harness metadata for callers that still need it.
     pub(crate) fn prepare_annotated(
         &self,
         history: Vec<ResponseItemEnvelope>,
