@@ -313,6 +313,24 @@ fn foreign_reasoning_becomes_commentary_only_in_the_unfinished_turn() {
     );
     assert_eq!(stats.stripped_reasoning_blobs, 3);
 
+    let mut sequenced = history.clone();
+    for (sequence, envelope) in (1..).zip(&mut sequenced) {
+        envelope
+            .metadata
+            .get_or_insert_with(CodexHarnessMetadata::default)
+            .history_sequence = Some(sequence);
+    }
+    let (annotated, _) = transition("profile-b", 2)
+        .prepare_annotated(sequenced)
+        .expect("foreign reasoning should be projectable");
+    assert_eq!(
+        annotated
+            .iter()
+            .map(|envelope| envelope.metadata.as_ref()?.history_sequence)
+            .collect::<Vec<_>>(),
+        vec![Some(1), Some(3), Some(4), Some(6)]
+    );
+
     // Switching back restores the original account's encrypted reasoning.
     let (restored, _) = transition("profile-a", 1)
         .prepare_for_request(history.clone())

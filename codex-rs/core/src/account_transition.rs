@@ -145,14 +145,24 @@ impl AccountHistoryTransition {
         history: Vec<ResponseItemEnvelope>,
     ) -> Result<(Vec<ResponseItem>, AccountHistoryTransitionStats), AccountHistoryTransitionError>
     {
+        let (history, stats) = self.prepare_annotated(history)?;
+        let items = history
+            .into_iter()
+            .map(ResponseItemEnvelope::into_item)
+            .collect();
+        Ok((items, stats))
+    }
+
+    /// Like [`Self::prepare_for_request`], keeping each surviving item's harness metadata.
+    pub(crate) fn prepare_annotated(
+        &self,
+        history: Vec<ResponseItemEnvelope>,
+    ) -> Result<
+        (Vec<ResponseItemEnvelope>, AccountHistoryTransitionStats),
+        AccountHistoryTransitionError,
+    > {
         if !self.history_requires_projection(&history) {
-            return Ok((
-                history
-                    .into_iter()
-                    .map(ResponseItemEnvelope::into_item)
-                    .collect(),
-                AccountHistoryTransitionStats::default(),
-            ));
+            return Ok((history, AccountHistoryTransitionStats::default()));
         }
 
         let mut stats = AccountHistoryTransitionStats::default();
@@ -161,7 +171,7 @@ impl AccountHistoryTransition {
         for (index, envelope) in history.into_iter().enumerate() {
             let (source_profile_id, source_generation) = match history_item_ownership(&envelope) {
                 HistoryItemOwnership::Portable => {
-                    output.push(envelope.into_item());
+                    output.push(envelope);
                     continue;
                 }
                 HistoryItemOwnership::ExecutionScoped {
@@ -175,28 +185,29 @@ impl AccountHistoryTransition {
 
             let same_profile = source_profile_id.as_deref() == self.target_profile_id.as_deref();
             if same_profile {
-                let mut item = envelope.into_item();
+                let mut envelope = envelope;
                 // A switch away from and later back to the same account may leave response ids and
                 // internal routing metadata tied to an older transport generation. The encrypted
                 // content itself remains account-compatible, so preserve it while dropping only
                 // transport-affine fields.
                 if source_generation.is_some_and(|generation| generation != self.target_generation)
                 {
-                    clear_transport_affinity(&mut item, &mut stats);
+                    clear_transport_affinity(&mut envelope.item, &mut stats);
                 }
-                output.push(item);
+                output.push(envelope);
                 continue;
             }
 
             let in_unfinished_turn = last_instruction.is_none_or(|boundary| index > boundary);
+            let ResponseItemEnvelope { item, metadata } = envelope;
             if let Some(item) = sanitize_foreign_item(
-                envelope.into_item(),
+                item,
                 source_profile_id.as_deref(),
                 self.target_profile_id.as_deref(),
                 in_unfinished_turn,
                 &mut stats,
             )? {
-                output.push(item);
+                output.push(ResponseItemEnvelope { item, metadata });
             }
         }
         Ok((output, stats))

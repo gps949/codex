@@ -560,6 +560,7 @@ async fn pool_compaction_manual_uses_local_projection_and_keeps_backup_turn_work
         Some("Bearer access-backup".to_string()),
     );
     assert!(compact_request.inputs_of_type("reasoning").is_empty());
+    assert!(compact_request.body_contains_text("readable A summary"));
     assert!(compact_request.body_contains_text("profile A response"));
     assert_eq!(
         requests[2].header("authorization"),
@@ -652,6 +653,7 @@ async fn pool_compaction_automatic_projects_foreign_history() -> anyhow::Result<
     );
     assert!(compact_request.inputs_of_type("reasoning").is_empty());
     assert!(!compact_request.body_contains_text(routing_marker));
+    assert!(compact_request.body_contains_text("readable automatic summary"));
     assert!(compact_request.body_contains_text("profile A automatic response"));
     Ok(())
 }
