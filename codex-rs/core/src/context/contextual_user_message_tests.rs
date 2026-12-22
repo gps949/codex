@@ -104,6 +104,17 @@ fn detects_recommended_plugins_fragment() {
 }
 
 #[test]
+fn detects_legacy_skill_suggestion_fragment() {
+    let hint = |text: &str| ContentItem::InputText { text: text.into() };
+    assert!(is_contextual_user_fragment(&hint(
+        "<skill_suggestions>\nConsider these skills.\n</skill_suggestions>"
+    )));
+    assert!(!is_contextual_user_fragment(&hint(
+        "What does <skill_suggestions> mean?"
+    )));
+}
+
+#[test]
 fn detects_legacy_goal_context_fragment() {
     assert!(is_contextual_user_fragment(&ContentItem::InputText {
         text: "<goal_context>\nContinue working toward the active thread goal.\n</goal_context>"
