@@ -6,8 +6,14 @@ use codex_config::AutoResetCredits;
 use crate::bottom_pane::SelectionItem;
 
 pub(super) fn items(config: &AccountPoolConfigToml) -> Vec<SelectionItem> {
-    let switch_policy = match config.effective_preemptive_switch_percent() {
-        Some(percent) => format!(
+    let switch_policy = match config
+        .effective_preemptive_switch_percent()
+        .zip(config.effective_mid_turn_switch_percent())
+    {
+        Some((percent, mid_turn)) if (mid_turn - percent).abs() > f64::EPSILON => format!(
+            "Switch near {percent:.0}% used, or {mid_turn:.0}% while a turn is running. Keep the remaining quota in reserve and use it when other accounts are empty."
+        ),
+        Some((percent, _)) => format!(
             "Switch near {percent:.0}% used. Keep the remaining quota in reserve and use it when other accounts are empty."
         ),
         None => "Switch after a usage limit. Use all eligible accounts before waiting.".to_string(),

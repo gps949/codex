@@ -498,8 +498,13 @@ fn account_overage_credits_span(
     )
 }
 
-fn rotation_strategy_items() -> [(AccountPoolRotationStrategy, String, String); 3] {
+fn rotation_strategy_items() -> [(AccountPoolRotationStrategy, String, String); 4] {
     [
+        (
+            AccountPoolRotationStrategy::Smart,
+            "Smart".to_string(),
+            "Follow priority, but use weekly quota before it expires".to_string(),
+        ),
         (
             AccountPoolRotationStrategy::FillFirst,
             "By priority".to_string(),

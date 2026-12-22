@@ -83,6 +83,7 @@ jobs:
         run: |
           node codex-rs/app-server/src/account_management/web_lifecycle_browser_tests.cjs
           node codex-rs/app-server/src/account_management/web_reset_operations_tests.cjs
+          node codex-rs/app-server/src/account_management/web_settings_tests.cjs
 
       - name: Fork installer and release gate regressions
         if: steps.changes.outputs.rust_needed == 'true'

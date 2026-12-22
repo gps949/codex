@@ -14,6 +14,7 @@ use crate::reset_credit_singleflight::ResetCreditRescueAttemptKey;
 use crate::reset_credit_singleflight::ResetCreditRescueSingleflight;
 use chrono::DateTime;
 use chrono::Utc;
+use codex_login::AccountAvailability;
 use codex_login::AccountAvailabilityMutation;
 use codex_login::AccountCreditsSnapshot;
 use codex_login::AccountLease;
@@ -153,19 +154,6 @@ pub(crate) struct ExecutionAuthLease {
 /// A preemptive rotation lacking an authoritative reset timestamp re-probes the parked account
 /// after this delay, mirroring the hard-failure reprobe policy in the failover coordinator.
 const PREEMPTIVE_UNKNOWN_RESET_REPROBE_DELAY: chrono::Duration = chrono::Duration::minutes(10);
-
-/// Describes one completed preemptive account rotation for logging and user notification.
-#[derive(Clone, Debug)]
-pub(crate) struct PreemptiveSwitch {
-    #[allow(dead_code)]
-    pub(crate) from_profile: AccountProfileId,
-    #[allow(dead_code)]
-    pub(crate) to_profile: AccountProfileId,
-    pub(crate) from_label: String,
-    pub(crate) to_label: String,
-    pub(crate) used_percent: f64,
-    pub(crate) resets_at: DateTime<Utc>,
-}
 
 impl std::fmt::Debug for ExecutionAuthLease {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -585,68 +573,81 @@ impl ExecutionAuth {
         )
     }
 
-    /// Associates a backend rate-limit snapshot with the exact lease that observed it. Cached
-    /// snapshots are advisory; a real UsageLimitReached response remains authoritative.
+    /// Lets a new turn move to a better account. Returns whether the account changed.
+    pub(crate) fn select_account_for_new_turn(&self) -> bool {
+        let Some(pool) = self.account_pool() else {
+            return false;
+        };
+        let Ok(before) = pool.lease() else {
+            return false;
+        };
+        pool.lease_for_new_turn()
+            .is_ok_and(|after| after.profile().id != before.profile().id)
+    }
+
     /// Rotates away from the active account before it hits a hard usage limit.
     ///
     /// The decision uses the pool's cached per-account rate-limit windows, which are refreshed on
     /// every successful response. The rotation is skipped when no window has crossed `threshold`,
-    /// when the data is stale or already reset, or when no other account could take over.
-    pub(crate) fn preemptive_rotation(&self, threshold: f64) -> Option<PreemptiveSwitch> {
+    /// when the data is stale or already reset, or when no other eligible account has headroom
+    /// below `threshold`.
+    pub(crate) fn preemptive_rotation(&self, threshold: f64) -> Option<AccountLease> {
         let pool = self.account_pool()?;
-        let lease = pool.lease().ok()?;
-        let snapshot = pool
-            .snapshots()
-            .into_iter()
-            .find(|snapshot| snapshot.profile.id == lease.profile().id)?;
+        let mut rotated_to = None;
+        let max_steps = pool.snapshots().len();
+        for _ in 0..max_steps {
+            let lease = pool.lease().ok()?;
+            let snapshots = pool.snapshots();
+            let snapshot = snapshots
+                .iter()
+                .find(|snapshot| snapshot.profile.id == lease.profile().id)?;
 
-        let now = Utc::now();
-        let depleted_windows = [
-            (
-                snapshot.rate_limits.primary.as_ref(),
-                snapshot.rate_limits.primary_observed_at(),
-            ),
-            (
-                snapshot.rate_limits.secondary.as_ref(),
-                snapshot.rate_limits.secondary_observed_at(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(window, observed_at)| window.map(|window| (window, observed_at)))
-        .filter(|(window, _)| window.used_percent.is_finite() && window.used_percent >= threshold)
-        .filter(|(window, observed_at)| match window.resets_at {
-            // A window whose reset already passed no longer constrains the account.
-            Some(resets_at) => resets_at > now,
-            None => crate::quota_exhaustion::rate_limit_window_is_fresh(window, *observed_at, now),
-        })
-        .map(|(window, _)| window);
-
-        // Every depleted window still constrains this profile. Parking only until the
-        // highest-used window resets can return to the preferred account while another
-        // near-limit window immediately forces a second switch and discards prompt cache.
-        let (used_percent, resets_at) = depleted_windows
-            .map(|window| {
-                (
-                    window.used_percent,
-                    window
-                        .resets_at
-                        .unwrap_or(now + PREEMPTIVE_UNKNOWN_RESET_REPROBE_DELAY),
-                )
-            })
-            .reduce(|(used, reset), (next_used, next_reset)| {
-                (used.max(next_used), reset.max(next_reset))
-            })?;
-        let next = pool.rotate_preemptively(&lease, resets_at)?;
-        Some(PreemptiveSwitch {
-            from_profile: lease.profile().id.clone(),
-            to_profile: next.profile().id.clone(),
-            from_label: lease.notice_label(),
-            to_label: next.notice_label(),
-            used_percent,
-            resets_at,
-        })
+            let now = Utc::now();
+            // Every depleted window still constrains this profile. Parking only until the
+            // highest-used window resets can return to the preferred account while another
+            // near-limit window immediately forces a second switch and discards prompt cache.
+            let Some((used_percent, resets_at)) =
+                depleted_window_info(&snapshot.rate_limits, threshold, now)
+            else {
+                break;
+            };
+            // Do not park this account or discard prompt cache unless another eligible, unparked
+            // account still has headroom below `threshold`.
+            let has_healthy_alternative = snapshots.iter().any(|candidate| {
+                candidate.profile.id != lease.profile().id
+                    && match &candidate.availability {
+                        AccountAvailability::Available => true,
+                        AccountAvailability::Exhausted {
+                            resets_at: Some(reset),
+                        } => *reset <= now,
+                        _ => false,
+                    }
+                    && candidate
+                        .preemptive_rotation_until
+                        .is_none_or(|until| until <= now)
+                    && !candidate.rate_limits.has_unreset_exhausted_window(&now)
+                    && depleted_window_info(&candidate.rate_limits, threshold, now).is_none()
+            });
+            if !has_healthy_alternative {
+                break;
+            }
+            let Some(next) = pool.rotate_preemptively(&lease, resets_at) else {
+                break;
+            };
+            tracing::info!(
+                from_profile = ?lease.profile().id,
+                to_profile = ?next.profile().id,
+                used_percent,
+                %resets_at,
+                "switched Codex accounts before a usage limit"
+            );
+            rotated_to = Some(next);
+        }
+        rotated_to
     }
 
+    /// Associates a backend rate-limit snapshot with the exact lease that observed it. Cached
+    /// snapshots are advisory; a real UsageLimitReached response remains authoritative.
     pub(crate) fn observe_rate_limits(
         &self,
         lease: &ExecutionAuthLease,
@@ -797,6 +798,40 @@ impl ExecutionAuthLease {
             Arc::clone(&self.auth_manager),
         )
     }
+}
+
+fn depleted_window_info(
+    rate_limits: &AccountRateLimits,
+    threshold: f64,
+    now: DateTime<Utc>,
+) -> Option<(f64, DateTime<Utc>)> {
+    [
+        (
+            rate_limits.primary.as_ref(),
+            rate_limits.primary_observed_at(),
+        ),
+        (
+            rate_limits.secondary.as_ref(),
+            rate_limits.secondary_observed_at(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(window, observed_at)| window.map(|window| (window, observed_at)))
+    .filter(|(window, _)| window.used_percent.is_finite() && window.used_percent >= threshold)
+    .filter(|(window, observed_at)| match window.resets_at {
+        // A window whose reset already passed no longer constrains the account.
+        Some(resets_at) => resets_at > now,
+        None => crate::quota_exhaustion::rate_limit_window_is_fresh(window, *observed_at, now),
+    })
+    .map(|(window, _)| {
+        (
+            window.used_percent,
+            window
+                .resets_at
+                .unwrap_or(now + PREEMPTIVE_UNKNOWN_RESET_REPROBE_DELAY),
+        )
+    })
+    .reduce(|(used, reset), (next_used, next_reset)| (used.max(next_used), reset.max(next_reset)))
 }
 
 fn convert_rate_limit_window(window: &RateLimitWindow) -> AccountRateLimitWindow {

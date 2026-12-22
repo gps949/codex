@@ -87,16 +87,16 @@ TUI 的 `/account` 窗口分为 **Accounts**、**Strategy**、**Help** 三页。
 
 ## 配额用得更充分，账号池可用得更久
 
-默认策略 **fill-first** 按优先级使用账号，数字越小越优先。例如：
+默认策略 **smart（智能）** 按优先级使用账号，数字越小越优先。唯一的例外：某个账号还有周额度且快到期时，新一轮会先用这个账号，避免额度浪费。剩余越多越早开始用：整周额度提前两天，剩 10% 时提前几小时。例如：
 
 ```sh
 codex account set "Personal" --priority 0
 codex account set "Work" --priority 10
 ```
 
-**earliest-reset** 优先选择观察到的重置时间更近的可用账号，并优先启动尚未开始的主窗口倒计时。**least-used** 优先选择 5h 与周限额综合剩余最多的可用账号（按瓶颈窗口最低已用比例排序，未知额度不会误当成 0%）。观察到的重置时间与额度不等于保证可用的时长；切换策略的命令见上表。
+**fill-first** 只按优先级，不含上述例外。**earliest-reset** 优先选择观察到的重置时间更近的可用账号，并优先启动尚未开始的主窗口倒计时。**least-used** 优先选择 5h 与周限额综合剩余最多的可用账号（按瓶颈窗口最低已用比例排序，未知额度不会误当成 0%）。观察到的重置时间与额度不等于保证可用的时长；切换策略的命令见上表。
 
-有其他可用账号时，Codex 默认在观察到的使用率到 **95%** 后提前切换（不仅在回合开始前生效，在包含多轮工具调用的长回合步骤边界以及上下文自动/手动压缩前同样会自动切换，切换后立即同步会话限额视图，避免中途撞上 429）。保留下来的额度仍可在其他账号耗尽后作为备用额度重新使用。更改阈值会改变余量与切换次数，不会增加账号配额。
+有其他可用账号时，Codex 默认在观察到的使用率到 **95%** 后，在新一轮开始时提前切换。任务进行中要到 **98%** 才切换，因为每次切换都要重发整个对话；返回首选账号也只在新一轮开始时进行。能自动继续的切换不再弹提示，只在需要你处理或使用付费余额时提示。保留下来的额度仍可在其他账号耗尽后作为备用额度重新使用。更改阈值会改变余量与切换次数，不会增加账号配额。
 
 **备用账号预热**默认开启：向符合条件的空闲备用账号发送少量生成请求，尝试提前开启主窗口倒计时，同时保留任务当前使用的身份。维护请求采用模型支持的最低推理强度，并要求仅返回一位数字，但仍会消耗配额。已完成或可能中断的尝试受到五小时防重复生成保护；期间可以只查询额度来确认结果。临近切号时，预热检查可加快到每五分钟。持续使用时可保留开启；更在意备用额度完全不动、能够接受稍后才启动倒计时时，可以关闭。
 
@@ -139,7 +139,7 @@ TUI 的 `/warmup now` 或手机端的 `/account warmup now` 请求立即检查�
 
 ```toml
 [account_pool]
-rotation_strategy = "fill_first" # or "earliest_reset" / "least_used"
+rotation_strategy = "smart" # or "fill_first" / "earliest_reset" / "least_used"
 return_to_preferred = true
 preemptive_switch_percent = 95
 window_warmup = true
@@ -151,16 +151,16 @@ auto_reset_credit_min_wait_minutes = 60
 use_overage_credits = true
 ```
 
-| 设置                                 | 含义                                                                                      |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `return_to_preferred`                | 优先账号冷却结束后返回该账号。设为 `false` 可继续使用当前仍然可用的账号。                 |
-| `preemptive_switch_percent`          | 提前切换阈值。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。                       |
-| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                                              |
-| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                                    |
-| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。                    |
-| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。                      |
-| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                                  |
-| `use_overage_credits`                | 仅当所有免费订阅窗口均耗尽后使用账号付费余额（Extra Usage）兜底，免费额度恢复后自动切回。 |
+| 设置                                 | 含义                                                                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `return_to_preferred`                | 优先账号冷却结束后，在新一轮开始时返回该账号。设为 `false` 可继续使用当前仍然可用的账号。                                   |
+| `preemptive_switch_percent`          | 提前切换阈值；默认新一轮 95、任务进行中 98，手动设置时同时作用于两者。设为 `0` 关闭提前切换，达到硬限制后仍然可以故障切换。 |
+| `window_warmup_interval_minutes`     | 后台预热检查间隔，小于 5 的值按 5 分钟处理。                                                                                |
+| `resume_after_reset`                 | 为已耗尽的账号池任务开启可取消的等待。                                                                                      |
+| `max_reset_wait_minutes`             | 单次任务跨重试和采样步骤累计的等待额度，上限 1440 分钟；`0` 关闭等待。                                                      |
+| `auto_reset_credits`                 | `never` 保留信用次数，`when_pool_exhausted` 开启前述规则限定的兑换。                                                        |
+| `auto_reset_credit_min_wait_minutes` | 最近自然重置在此分钟数内时跳过自动兑换。                                                                                    |
+| `use_overage_credits`                | 仅当所有免费订阅窗口均耗尽后使用账号付费余额（Extra Usage）兜底，免费额度恢复后自动切回。                                   |
 
 每项设置都可以用 CLI 命令调整：
 
@@ -179,7 +179,7 @@ codex account config set-use-overage-credits true
 
 这些是互相独立的示例。更改后通过 `config show` 核对实际生效值，更高优先级的配置或启动覆盖项可能影响结果。CLI 预热间隔允许 5–1440 分钟，等待时间允许 0–1440 分钟。
 
-更在意持续使用，可尝试 `earliest_reset` 并开启预热；更在意保存备用配额，可保留 `fill_first` 并设置 `window_warmup = false`；不希望中途返回优先账号，可设置 `return_to_preferred = false`。先调整一项，再通过 `/account` 观察效果。
+更在意持续使用，可尝试 `earliest_reset` 并开启预热；更在意保存备用配额，可改用 `fill_first` 并设置 `window_warmup = false`；不希望中途返回优先账号，可设置 `return_to_preferred = false`。先调整一项，再通过 `/account` 观察效果。
 
 ## 手机远程使用
 

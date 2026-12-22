@@ -244,13 +244,22 @@ impl AccountManager {
             values.keys().all(|key| allowed.contains(&key.as_str())),
             "Unsupported account pool setting"
         );
-        let _: codex_config::AccountPoolConfigToml =
+        let parsed: codex_config::AccountPoolConfigToml =
             serde_json::from_value(serde_json::Value::Object(values.clone()))?;
-        let document: toml_edit::DocumentMut = toml::to_string(values)?.parse()?;
-        let edits = document.iter().map(|(key, value)| ConfigEdit::SetPath {
+        let mut edits: Vec<ConfigEdit> = values
+            .iter()
+            .filter(|(_, value)| value.is_null())
+            .map(|(key, _)| ConfigEdit::ClearPath {
+                segments: vec!["account_pool".into(), key.clone()],
+            })
+            .collect();
+        // Serialize the typed struct rather than raw serde_json::Value so numeric fields are
+        // written as TOML scalars even when serde_json's arbitrary_precision feature is active.
+        let document: toml_edit::DocumentMut = toml::to_string(&parsed)?.parse()?;
+        edits.extend(document.iter().map(|(key, value)| ConfigEdit::SetPath {
             segments: vec!["account_pool".into(), key.into()],
             value: value.clone(),
-        });
+        }));
         ConfigEditsBuilder::for_config(&self.config)
             .with_edits(edits)
             .apply()

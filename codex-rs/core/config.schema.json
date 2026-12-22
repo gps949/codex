@@ -30,7 +30,7 @@
           "type": "integer"
         },
         "preemptive_switch_percent": {
-          "description": "Rotate the active account before a hard usage-limit failure once its observed usage for any rate-limit window reaches this percentage. Defaults to 95. Values outside the exclusive (0, 100) range disable preemptive switching.",
+          "description": "Rotate the active account before a hard usage-limit failure once its observed usage for any rate-limit window reaches this percentage. Defaults to 95 at turn start and 98 within a running turn; an explicit value applies to both. Values outside the exclusive (0, 100) range disable preemptive switching.",
           "format": "double",
           "type": "number"
         },
@@ -39,7 +39,7 @@
           "type": "boolean"
         },
         "return_to_preferred": {
-          "description": "Return to the most preferred (lowest priority value) account when its quota cooldown expires instead of staying on the currently active account. Defaults to true.",
+          "description": "Return to the most preferred (lowest priority value) account when its quota cooldown expires instead of staying on the currently active account. The return happens when a new turn starts, never in the middle of one. Defaults to true.",
           "type": "boolean"
         },
         "rotation_strategy": {
@@ -48,7 +48,7 @@
               "$ref": "#/definitions/AccountPoolRotationStrategy"
             }
           ],
-          "description": "Automatic account selection strategy when failover or `/account` automatic mode runs. Defaults to `fill_first`."
+          "description": "Automatic account selection strategy when failover or `/account` automatic mode runs. Defaults to `smart`."
         },
         "use_overage_credits": {
           "description": "Continue using an account's paid overage credits (`credits.has_credits` or `credits.unlimited`) once regular subscription quota windows across the pool are exhausted. Defaults to true.",
@@ -71,7 +71,14 @@
       "description": "How the scheduler picks the next eligible account when the active profile is unavailable or the user selects automatic scheduling.",
       "oneOf": [
         {
-          "description": "Prefer the lowest `priority` value among eligible profiles (default).",
+          "description": "Follow `priority`, but first use accounts whose remaining weekly quota would otherwise expire unused (default).",
+          "enum": [
+            "smart"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Prefer the lowest `priority` value among eligible profiles.",
           "enum": [
             "fill_first"
           ],

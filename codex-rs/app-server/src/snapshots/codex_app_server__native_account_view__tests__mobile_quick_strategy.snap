@@ -3,6 +3,9 @@ source: app-server/src/native_account_view_tests.rs
 expression: render(question)
 ---
 Rotation strategy
+Smart
+Follow priority, but use weekly quota before it expires
+
 By priority
 Use the lowest priority number first
 
@@ -13,7 +16,3 @@ By remaining quota
 Prefer the most remaining headroom across 5h and weekly limits
 
 Back
-
-
-Close
-

@@ -35,6 +35,7 @@ impl FrozenAccountInventory {
         let nav =
             |label, description: String, page| choice(label, description, MenuAction::Page(page));
         let strategy_name = |strategy| match strategy {
+            AccountPoolRotationStrategy::Smart => language.text("Smart", "智能"),
             AccountPoolRotationStrategy::FillFirst => language.text("By priority", "按优先级"),
             AccountPoolRotationStrategy::EarliestReset => {
                 language.text("By reset time", "按重置时间")
@@ -203,6 +204,7 @@ impl FrozenAccountInventory {
                     );
                 };
                 let choices = [
+                    AccountPoolRotationStrategy::Smart,
                     AccountPoolRotationStrategy::FillFirst,
                     AccountPoolRotationStrategy::EarliestReset,
                     AccountPoolRotationStrategy::LeastUsed,
@@ -219,6 +221,10 @@ impl FrozenAccountInventory {
                                 ""
                             },
                             match strategy {
+                                AccountPoolRotationStrategy::Smart => language.text(
+                                    "Follow priority, but use weekly quota before it expires",
+                                    "按优先级使用，并先用掉快到期的周额度"
+                                ),
                                 AccountPoolRotationStrategy::FillFirst => language.text(
                                     "Use the lowest priority number first",
                                     "优先使用优先级数字较小的账号"
@@ -236,10 +242,11 @@ impl FrozenAccountInventory {
                         MenuAction::SetStrategy(strategy),
                     )
                 })
-                .chain([
-                    nav(language.text("Back", "返回"), String::new(), origin.page()),
-                    choice(language.text("Close", "关闭"), "", MenuAction::Close),
-                ])
+                .chain([nav(
+                    language.text("Back", "返回"),
+                    String::new(),
+                    origin.page(),
+                )])
                 .collect();
                 MenuQuestion::new(language.text("Rotation strategy", "轮换策略"), choices)
             }

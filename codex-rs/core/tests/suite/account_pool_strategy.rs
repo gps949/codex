@@ -126,14 +126,6 @@ async fn preemptive_parking_retains_quota_until_all_crossed_windows_reset() -> a
             text_elements: Vec::new(),
         }]))
         .await?;
-    let warning = wait_for_event(&fixture.codex, |event| {
-        matches!(event, EventMsg::Warning(warning) if warning.message.contains("Switched to Codex account"))
-    })
-    .await;
-    let EventMsg::Warning(warning) = warning else {
-        unreachable!("matched warning event");
-    };
-    assert!(warning.message.contains("99%"));
     wait_for_event(&fixture.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -164,7 +156,7 @@ async fn preemptive_parking_retains_quota_until_all_crossed_windows_reset() -> a
 async fn mid_turn_tool_step_boundary_preemptively_switches_accounts() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     let plan_arguments = json!({
-        "explanation": "Step 1 crosses the 95% threshold",
+        "explanation": "Step 1 crosses the 98% mid-turn threshold",
         "plan": [{"step": "Run tool", "status": "completed"}],
     });
     let reset_ts = (chrono::Utc::now() + chrono::Duration::hours(2))
@@ -182,7 +174,7 @@ async fn mid_turn_tool_step_boundary_preemptively_switches_accounts() -> anyhow:
                 responses::ev_function_call("call-1", "update_plan", &plan_arguments.to_string()),
                 responses::ev_completed("step-1"),
             ]))
-            .insert_header("x-codex-primary-used-percent", "97.0")
+            .insert_header("x-codex-primary-used-percent", "98.5")
             .insert_header("x-codex-primary-window-minutes", "300")
             .insert_header("x-codex-primary-reset-at", reset_ts.as_str()),
         )
@@ -220,17 +212,19 @@ async fn mid_turn_tool_step_boundary_preemptively_switches_accounts() -> anyhow:
         }]))
         .await?;
 
-    let mut switch_warnings = Vec::new();
+    let mut warnings = Vec::new();
     loop {
         match fixture.codex.next_event().await?.msg {
-            EventMsg::Warning(warning) if warning.message.contains("Switched to Codex account") => {
-                switch_warnings.push(warning.message);
-            }
+            EventMsg::Warning(warning) => warnings.push(warning.message),
             EventMsg::TurnComplete(_) => break,
             _ => {}
         }
     }
-    assert_eq!(switch_warnings.len(), 1, "{switch_warnings:?}");
-    assert!(switch_warnings[0].contains("97%"), "{switch_warnings:?}");
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning.contains("Codex account")),
+        "a switch that continues on its own is silent: {warnings:?}"
+    );
     Ok(())
 }

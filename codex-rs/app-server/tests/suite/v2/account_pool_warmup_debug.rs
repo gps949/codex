@@ -208,7 +208,7 @@ async fn account_pool_warmup_debug_lists_candidates_and_task() -> Result<()> {
     assert!(!response.pass_requested);
     assert_eq!(response.interval_seconds, 300);
     assert_eq!(response.settle_seconds, 30);
-    assert_eq!(response.rotation_strategy, "fillFirst");
+    assert_eq!(response.rotation_strategy, "smart");
     assert_eq!(response.accounts.len(), 2);
     let standby = response
         .accounts

@@ -1,11 +1,10 @@
 ---
 source: app-server/src/native_account_view_tests.rs
-assertion_line: 175
 expression: "format!(\"{}\\n\\n{}\", render(first), render(second))"
 ---
 Pool settings
 Rotation strategy
-By priority
+Smart
 
 Window warmup
 Currently on; confirm to turn off

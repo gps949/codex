@@ -16,8 +16,8 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
         "" => return Ok(None),
         "b" | "l" => {
             let values = serde_json::json!({
-                "rotation_strategy": if choice == "l" { "earliest_reset" } else { "fill_first" },
-                "preemptive_switch_percent":95,
+                "rotation_strategy": if choice == "l" { "earliest_reset" } else { "smart" },
+                "preemptive_switch_percent": Value::Null,
                 "return_to_preferred": choice == "b",
                 "window_warmup":true,
                 "window_warmup_interval_minutes": if choice == "l" { 10 } else { 5 },
@@ -50,6 +50,10 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
                 (
                     "rotation_strategy",
                     vec![
+                        (
+                            "smart",
+                            "Follow priority, but use weekly quota before it expires",
+                        ),
                         (
                             "fill_first",
                             "Keep using an account until early switch or exhaustion",
@@ -163,8 +167,8 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
             let (key, label, fallback) = match choice.as_str() {
                 "2" => (
                     "preemptive_switch_percent",
-                    "Switch at used percent (0 or 100 disables)",
-                    "95",
+                    "Switch at used percent (0/100 disables, default = 95/98)",
+                    "default",
                 ),
                 "5" => (
                     "window_warmup_interval_minutes",
@@ -189,14 +193,18 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
                 .map_or_else(|| fallback.into(), Value::to_string);
             let value = prompt(locale, label, &current).await?;
             if choice == "2" {
-                let value = value
-                    .parse::<f64>()
-                    .map_err(|_| anyhow::anyhow!(locale.text("Enter a number")))?;
-                anyhow::ensure!(
-                    value.is_finite() && (0.0..=100.0).contains(&value),
-                    locale.text("Enter a percentage from 0 to 100")
-                );
-                serde_json::json!({key:value})
+                if value.eq_ignore_ascii_case("default") {
+                    serde_json::json!({key: Value::Null})
+                } else {
+                    let value = value
+                        .parse::<f64>()
+                        .map_err(|_| anyhow::anyhow!(locale.text("Enter a number")))?;
+                    anyhow::ensure!(
+                        value.is_finite() && (0.0..=100.0).contains(&value),
+                        locale.text("Enter a percentage from 0 to 100")
+                    );
+                    serde_json::json!({key:value})
+                }
             } else {
                 let value = value
                     .parse::<u32>()

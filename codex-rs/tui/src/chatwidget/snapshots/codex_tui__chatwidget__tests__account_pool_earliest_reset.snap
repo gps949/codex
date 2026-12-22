@@ -1,6 +1,5 @@
 ---
 source: tui/src/chatwidget/tests/popups_and_settings.rs
-assertion_line: 4488
 expression: "render_bottom_popup(&chat, 80)"
 ---
   Automatic selection
@@ -12,6 +11,8 @@ expression: "render_bottom_popup(&chat, 80)"
 
 › By reset time (current)  Start idle 5h windows early, then prefer the soonest
                            reset
+  Smart                    Follow priority, but use weekly quota before it
+                           expires
   By priority              Use the lowest priority number first; keep others for
                            failover
   By remaining quota       Prefer the most remaining headroom across 5h and

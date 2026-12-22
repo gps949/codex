@@ -187,6 +187,7 @@ impl AccountRequestProcessor {
 
 fn rotation_strategy_label(strategy: AccountPoolRotationStrategy) -> &'static str {
     match strategy {
+        AccountPoolRotationStrategy::Smart => "smart",
         AccountPoolRotationStrategy::FillFirst => "fillFirst",
         AccountPoolRotationStrategy::EarliestReset => "earliestReset",
         AccountPoolRotationStrategy::LeastUsed => "leastUsed",

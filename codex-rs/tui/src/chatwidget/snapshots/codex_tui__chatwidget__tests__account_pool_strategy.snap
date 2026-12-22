@@ -1,6 +1,5 @@
 ---
 source: tui/src/chatwidget/tests/popups_and_settings.rs
-assertion_line: 3665
 expression: "render_bottom_popup(&chat, 80)"
 ---
   Automatic selection
@@ -10,11 +9,11 @@ expression: "render_bottom_popup(&chat, 80)"
 
   Search accounts or settings
 
-› By priority (current)  Use the lowest priority number first; keep others for
-                         failover
-  By reset time          Start idle 5h windows early, then prefer the soonest
-                         reset
-  By remaining quota     Prefer the most remaining headroom across 5h and weekly
-                         limits
+› Smart (current)     Follow priority, but use weekly quota before it expires
+  By priority         Use the lowest priority number first; keep others for
+                      failover
+  By reset time       Start idle 5h windows early, then prefer the soonest reset
+  By remaining quota  Prefer the most remaining headroom across 5h and weekly
+                      limits
 
   ← previous tab · → next tab · enter select · esc back

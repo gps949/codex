@@ -61,17 +61,19 @@ pub(crate) fn patch_account_pool_config(
 
 pub(crate) fn parse_rotation_strategy(value: &str) -> Result<AccountPoolRotationStrategy, String> {
     match value {
+        "smart" => Ok(AccountPoolRotationStrategy::Smart),
         "fill_first" | "fill-first" => Ok(AccountPoolRotationStrategy::FillFirst),
         "earliest_reset" | "earliest-reset" => Ok(AccountPoolRotationStrategy::EarliestReset),
         "least_used" | "least-used" => Ok(AccountPoolRotationStrategy::LeastUsed),
         other => Err(format!(
-            "invalid rotation strategy {other:?}; expected fill_first, earliest_reset, or least_used"
+            "invalid rotation strategy {other:?}; expected smart, fill_first, earliest_reset, or least_used"
         )),
     }
 }
 
 pub(crate) fn format_rotation_strategy(strategy: AccountPoolRotationStrategy) -> &'static str {
     match strategy {
+        AccountPoolRotationStrategy::Smart => "smart",
         AccountPoolRotationStrategy::FillFirst => "fill_first",
         AccountPoolRotationStrategy::EarliestReset => "earliest_reset",
         AccountPoolRotationStrategy::LeastUsed => "least_used",

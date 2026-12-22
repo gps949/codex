@@ -143,6 +143,7 @@ pub(crate) fn build_account_pool_rotation_strategy_edits(
     vec![replace_config_value(
         "account_pool.rotation_strategy",
         serde_json::json!(match strategy {
+            AccountPoolRotationStrategy::Smart => "smart",
             AccountPoolRotationStrategy::FillFirst => "fill_first",
             AccountPoolRotationStrategy::EarliestReset => "earliest_reset",
             AccountPoolRotationStrategy::LeastUsed => "least_used",
