@@ -535,4 +535,27 @@ fn mobile_account_text_follows_the_chinese_menu_language() {
         "mobile_warmup_chinese",
         warmup_status(&pool, &debug, 1, language).unwrap()
     );
+
+    assert_eq!(
+        reset_text("in 3d 4h 20m", NativeAccountLanguage::Chinese),
+        "3 天 4 小时 20 分后"
+    );
+    assert_eq!(
+        reset_text("in 1:30", NativeAccountLanguage::Chinese),
+        "1:30 后"
+    );
+    let explicit = codex_config::AccountPoolConfigToml {
+        preemptive_switch_percent: Some(85.0),
+        ..Default::default()
+    };
+    let explicit_en = settings(&explicit, NativeAccountLanguage::English);
+    assert!(
+        explicit_en.contains("Early rotation: 85% used; saved remainder stays reusable"),
+        "{explicit_en}"
+    );
+    let explicit_zh = settings(&explicit, NativeAccountLanguage::Chinese);
+    assert!(
+        explicit_zh.contains("提前切换：用到 85%；剩余额度仍可备用"),
+        "{explicit_zh}"
+    );
 }

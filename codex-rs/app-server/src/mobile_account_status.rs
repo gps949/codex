@@ -840,9 +840,23 @@ fn reset_text(reset: &str, language: NativeAccountLanguage) -> String {
         "due" => "已到期".into(),
         "unknown" => "未知".into(),
         "start unconfirmed" => "尚未确认启动".into(),
-        _ => reset
-            .strip_prefix("in ")
-            .map_or_else(|| reset.into(), |countdown| format!("{countdown} 后")),
+        _ => reset.strip_prefix("in ").map_or_else(
+            || reset.into(),
+            |countdown| {
+                let parts: Vec<_> = countdown.split_whitespace().collect();
+                if let [days, hours, minutes] = parts.as_slice()
+                    && let (Some(d), Some(h), Some(m)) = (
+                        days.strip_suffix('d'),
+                        hours.strip_suffix('h'),
+                        minutes.strip_suffix('m'),
+                    )
+                {
+                    format!("{d} 天 {h} 小时 {m} 分后")
+                } else {
+                    format!("{countdown} 后")
+                }
+            },
+        ),
     }
 }
 
@@ -968,7 +982,7 @@ fn observation_age(
     let Some(observed_at) =
         value.and_then(|value| DateTime::<Utc>::from_timestamp(value, /*nsecs*/ 0))
     else {
-        return language.text("age unknown", "记录时间未知").into();
+        return language.text("age unknown", "时效未知").into();
     };
     if observed_at > now {
         return language.text("clock skew", "时钟不一致").into();

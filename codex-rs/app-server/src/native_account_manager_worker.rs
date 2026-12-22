@@ -309,6 +309,9 @@ impl NativeAccountManager {
                 _ = menu.cancellation.cancelled() => break,
                 _ = session.refresh_stale_quota(&manager, &context) => {}
             }
+            if menu.cancellation.is_cancelled() || Instant::now() >= deadline {
+                break;
+            }
             let question = session.question(language);
             let answer = self
                 .ask(outgoing, menu, anchor, question, deadline, language)

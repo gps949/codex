@@ -64,9 +64,10 @@ impl AccountRequestProcessor {
                 codex_protocol::protocol::AgentStatus::Running
             )
         {
-            return Err(invalid_request(
+            return Err(invalid_request(self.saved_language().text(
                 "A turn is running. Open the Status panel or wait for it to finish.",
-            ));
+                "当前有任务正在运行。请打开 Status 面板，或等当前任务结束后再试。",
+            )));
         }
         if command == MobileSlashCommand::Account
             && let Some(V2UserInput::Text { text, .. }) = params.input.first()
@@ -105,7 +106,13 @@ impl AccountRequestProcessor {
         }
         let language = NativeAccountLanguage::parse(words.next().unwrap_or_default())
             .filter(|_| words.next().is_none())
-            .ok_or_else(|| invalid_request(format!("Usage: /account {verb} [en|zh-CN]")))?;
+            .ok_or_else(|| {
+                invalid_request(localized!(
+                    self.saved_language(),
+                    "Usage: /account {verb} [en|zh-CN]",
+                    "用法：/account {verb} [en|zh-CN]"
+                ))
+            })?;
         Ok(Some(
             self.native_account_manager
                 .describe(request_id.connection_id, language),
@@ -119,9 +126,10 @@ impl AccountRequestProcessor {
     ) -> Result<Option<NativeMenuOptions>, JSONRPCErrorError> {
         match native_menu_command(input, client_name) {
             NativeMenuCommand::Other => Ok(None),
-            NativeMenuCommand::Invalid => {
-                Err(invalid_request("Usage: /account [manage] [en|zh-CN]"))
-            }
+            NativeMenuCommand::Invalid => Err(invalid_request(self.saved_language().text(
+                "Usage: /account [manage] [en|zh-CN]",
+                "用法：/account [manage] [en|zh-CN]",
+            ))),
             NativeMenuCommand::Language { entry, language } => {
                 Ok(Some(NativeMenuOptions { entry, language }))
             }
@@ -192,7 +200,10 @@ impl AccountRequestProcessor {
             .await
             .is_none()
         {
-            return Err(invalid_request("The requested turn is no longer running."));
+            return Err(invalid_request(self.saved_language().text(
+                "The requested turn is no longer running.",
+                "该任务已结束。",
+            )));
         }
         let V2UserInput::Text { text, .. } = &params.input[0] else {
             return Ok(false);
@@ -341,8 +352,15 @@ impl AccountRequestProcessor {
                     .await
                     .account_pool
                     .effective_rotation_strategy();
-                let action = if disabled { language.text("Disabled", "已停用") } else { language.text("Enabled", "已启用") };
-                Ok(format!("{action}: {display_name}\n\n{}",
+                let action = if disabled {
+                    language.text("Disabled", "已停用")
+                } else {
+                    language.text("Enabled", "已启用")
+                };
+                Ok(localized!(
+                    language,
+                    "{action}: {display_name}\n\n{}",
+                    "{action}：{display_name}\n\n{}",
                     view::overview(&pool, strategy, language)
                 ))
             }
