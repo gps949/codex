@@ -163,6 +163,9 @@ jobs:
       - name: Compile multi-account tests
         if: steps.changes.outputs.rust_needed == 'true'
         working-directory: codex-rs
+        env:
+          # Three parallel test rustc processes can exhaust the runner's 16 GB of memory.
+          CARGO_BUILD_JOBS: "2"
         run: bash ../.github/scripts/run-fork-ci-command.sh test-build bash ../.github/scripts/run-fork-ci-tests.sh build
 
       - name: Run multi-account tests
