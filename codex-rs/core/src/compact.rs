@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::Prompt;
 use crate::api_account_execution::authorize_api_request;
-use crate::api_account_execution::project_api_history;
+use crate::api_account_execution::project_annotated_api_history;
 use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingEvent;
@@ -26,7 +26,7 @@ use crate::hook_runtime::PreCompactHookOutcome;
 use crate::hook_runtime::run_post_compact_hooks;
 use crate::hook_runtime::run_pre_compact_hooks;
 use crate::portable_compaction::PortableCompactionPolicy;
-use crate::portable_compaction::project_history_for_execution;
+use crate::portable_compaction::project_annotated_history;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_retry::ResponsesStreamRequest;
@@ -381,23 +381,24 @@ async fn run_compact_task_inner_impl(
         if budget_audio {
             crate::compact_audio::trim_request(&mut turn_input, &history.file_audio_durations);
         }
-        let mut metadata: Vec<_> = turn_input
-            .iter()
-            .map(|entry| entry.metadata.clone())
-            .collect();
+        // The compaction prompt is not a new turn. Project without it so an unfinished turn keeps
+        // the reasoning summaries that only it can carry into the checkpoint.
+        let compaction_prompt = turn_input.pop();
         let mut turn_input = if execution.identity.api_target.is_some() {
-            project_api_history(turn_input)?
+            project_annotated_api_history(turn_input)?
         } else {
-            project_history_for_execution(
+            project_annotated_history(
                 execution_auth.as_ref(),
                 &execution.identity.binding,
                 turn_input,
             )
             .map_err(|err| CodexErr::UnsupportedOperation(err.to_string()))?
         };
-        if metadata.len() != turn_input.len() {
-            metadata = vec![None; turn_input.len()];
-        }
+        turn_input.extend(compaction_prompt);
+        let (mut turn_input, mut metadata): (Vec<_>, Vec<_>) = turn_input
+            .into_iter()
+            .map(|entry| (entry.item, entry.metadata))
+            .unzip();
         sess.services
             .executed_tool_calls
             .attach_to_compaction_prompt(&mut turn_input);

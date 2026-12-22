@@ -218,9 +218,18 @@ fn apply_api_capabilities(model_info: &mut ModelInfo, context_window: i64, image
 
 /// Treat every API boundary as a foreign account boundary, including legacy unattributed state.
 /// Only the request clone changes; durable tool results and source-account history stay intact.
-pub(crate) fn project_api_history(
+pub(crate) fn project_api_history(history: Vec<ResponseItemEnvelope>) -> Result<Vec<ResponseItem>> {
+    project_annotated_api_history(history).map(|history| {
+        history
+            .into_iter()
+            .map(ResponseItemEnvelope::into_item)
+            .collect()
+    })
+}
+
+pub(crate) fn project_annotated_api_history(
     mut history: Vec<ResponseItemEnvelope>,
-) -> Result<Vec<ResponseItem>> {
+) -> Result<Vec<ResponseItemEnvelope>> {
     for envelope in &mut history {
         if history_item_ownership(envelope) == HistoryItemOwnership::LegacyRootScoped {
             envelope
@@ -230,8 +239,8 @@ pub(crate) fn project_api_history(
         }
     }
     AccountHistoryTransition::stock()
-        .prepare_for_request(history)
-        .map(|(items, _)| items)
+        .prepare_annotated(history)
+        .map(|(history, _)| history)
         .map_err(|error| CodexErr::AccountMigrationRequired(error.to_string()))
 }
 

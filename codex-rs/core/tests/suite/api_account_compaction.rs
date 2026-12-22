@@ -107,12 +107,8 @@ async fn manual_compact_captures_api_selection_and_projects_subscription_history
                 .contains("foreign-subscription-secret")
         );
     }
-    assert!(
-        requests[0]
-            .body_json()
-            .to_string()
-            .contains("Keep readable seed context")
-    );
+    assert!(requests[0].inputs_of_type("reasoning").is_empty());
+    assert!(requests[0].body_contains_text("Keep readable seed context"));
     assert!(
         requests[1]
             .body_json()

@@ -21,10 +21,10 @@ fn api_projection_strips_unattributed_subscription_encryption_without_rewriting_
     assert_eq!(
         serde_json::to_value(&projected[0]).unwrap(),
         json!({
-            "type": "reasoning",
-            "summary": [{"type": "summary_text", "text": "Keep this readable context"}],
-            "content": null,
-            "encrypted_content": null,
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Keep this readable context"}],
+            "phase": "commentary",
         })
     );
 }

@@ -18,6 +18,7 @@ use codex_http_client::RetryAfter;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrKind;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::error::CodexErrorSubreason;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::StreamErrorEvent;
 use codex_protocol::protocol::WarningEvent;
@@ -86,6 +87,15 @@ pub(crate) async fn handle_response_stream_error(
     request: ResponsesStreamRequest,
 ) -> Result<(), CodexErr> {
     let turn_context = &step_context.turn;
+    if err.subreason() == Some(CodexErrorSubreason::UnsupportedPersistedItemContext)
+        && client_session.require_full_replay()
+    {
+        warn!(
+            turn_id = %turn_context.sub_id,
+            "previous response cannot be continued; replaying full history"
+        );
+        return Ok(());
+    }
     if matches!(request, ResponsesStreamRequest::Sampling)
         && matches!(err.details(), CodexErrorDetails::ContentFilter)
     {

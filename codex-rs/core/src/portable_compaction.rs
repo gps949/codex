@@ -19,6 +19,19 @@ pub(crate) fn project_history_for_execution(
     execution_binding: &ExecutionAuthBinding,
     history: Vec<ResponseItemEnvelope>,
 ) -> Result<Vec<ResponseItem>, AccountHistoryTransitionError> {
+    project_annotated_history(execution_auth, execution_binding, history).map(|history| {
+        history
+            .into_iter()
+            .map(ResponseItemEnvelope::into_item)
+            .collect()
+    })
+}
+
+pub(crate) fn project_annotated_history(
+    execution_auth: &ExecutionAuth,
+    execution_binding: &ExecutionAuthBinding,
+    history: Vec<ResponseItemEnvelope>,
+) -> Result<Vec<ResponseItemEnvelope>, AccountHistoryTransitionError> {
     let transition = match execution_binding {
         ExecutionAuthBinding::Stock => AccountHistoryTransition::stock(),
         ExecutionAuthBinding::Pooled(lease) => AccountHistoryTransition::pooled(
@@ -28,7 +41,7 @@ pub(crate) fn project_history_for_execution(
                 .map(|id| id.as_str().to_string()),
         ),
     };
-    let (items, stats) = transition.prepare_for_request(history)?;
+    let (items, stats) = transition.prepare_annotated(history)?;
     trace_projection(execution_binding, stats);
     Ok(items)
 }

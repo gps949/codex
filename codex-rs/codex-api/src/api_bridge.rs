@@ -224,9 +224,16 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
                         CodexErr::InvalidImageRequest()
                     } else {
                         let subreason = provider_error.and_then(|error| {
-                            (error.get("type")?.as_str()? == "invalid_request_error"
-                                && error.get("code")?.as_str()? == "unsupported_value")
-                                .then_some(CodexErrorSubreason::UnsupportedValue)
+                            if error.get("type")?.as_str()? != "invalid_request_error" {
+                                return None;
+                            }
+                            match error.get("code")?.as_str()? {
+                                "unsupported_value" => Some(CodexErrorSubreason::UnsupportedValue),
+                                "unsupported_persisted_item_context" => {
+                                    Some(CodexErrorSubreason::UnsupportedPersistedItemContext)
+                                }
+                                _ => None,
+                            }
                         });
                         CodexErr::InvalidRequest(body_text).with_subreason(subreason)
                     }
