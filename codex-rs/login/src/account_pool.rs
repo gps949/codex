@@ -838,9 +838,14 @@ impl AccountPool {
             }
             let has_alternative = state.accounts.values().any(|account| {
                 account.profile.id != lease.profile.id
-                    && account.availability.is_eligible(&now)
-                    && account.preemptive_rotation_until.is_none()
-                    && !has_fresh_exhausted_window(&account.rate_limits, &now)
+                    && account_is_eligible(
+                        account,
+                        state.use_overage_credits,
+                        &now,
+                        AutomaticSelectionEligibility::AvailableOnly,
+                    )
+                    && account_selection_tier(account, state.use_overage_credits, &now)
+                        == AccountSelectionTier::FreeHeadroom
             });
             if !has_alternative {
                 break 'rotation None;
