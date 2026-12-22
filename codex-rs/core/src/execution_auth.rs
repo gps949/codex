@@ -154,19 +154,6 @@ pub(crate) struct ExecutionAuthLease {
 /// after this delay, mirroring the hard-failure reprobe policy in the failover coordinator.
 const PREEMPTIVE_UNKNOWN_RESET_REPROBE_DELAY: chrono::Duration = chrono::Duration::minutes(10);
 
-/// Describes one completed preemptive account rotation for logging and user notification.
-#[derive(Clone, Debug)]
-pub(crate) struct PreemptiveSwitch {
-    #[allow(dead_code)]
-    pub(crate) from_profile: AccountProfileId,
-    #[allow(dead_code)]
-    pub(crate) to_profile: AccountProfileId,
-    pub(crate) from_label: String,
-    pub(crate) to_label: String,
-    pub(crate) used_percent: f64,
-    pub(crate) resets_at: DateTime<Utc>,
-}
-
 impl std::fmt::Debug for ExecutionAuthLease {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -585,6 +572,18 @@ impl ExecutionAuth {
         )
     }
 
+    /// Lets a new turn move to a better account. Returns whether the account changed.
+    pub(crate) fn select_account_for_new_turn(&self) -> bool {
+        let Some(pool) = self.account_pool() else {
+            return false;
+        };
+        let Ok(before) = pool.lease() else {
+            return false;
+        };
+        pool.lease_for_new_turn()
+            .is_ok_and(|after| after.profile().id != before.profile().id)
+    }
+
     /// Associates a backend rate-limit snapshot with the exact lease that observed it. Cached
     /// snapshots are advisory; a real UsageLimitReached response remains authoritative.
     /// Rotates away from the active account before it hits a hard usage limit.
@@ -592,7 +591,7 @@ impl ExecutionAuth {
     /// The decision uses the pool's cached per-account rate-limit windows, which are refreshed on
     /// every successful response. The rotation is skipped when no window has crossed `threshold`,
     /// when the data is stale or already reset, or when no other account could take over.
-    pub(crate) fn preemptive_rotation(&self, threshold: f64) -> Option<PreemptiveSwitch> {
+    pub(crate) fn preemptive_rotation(&self, threshold: f64) -> Option<AccountLease> {
         let pool = self.account_pool()?;
         let lease = pool.lease().ok()?;
         let snapshot = pool
@@ -637,14 +636,14 @@ impl ExecutionAuth {
                 (used.max(next_used), reset.max(next_reset))
             })?;
         let next = pool.rotate_preemptively(&lease, resets_at)?;
-        Some(PreemptiveSwitch {
-            from_profile: lease.profile().id.clone(),
-            to_profile: next.profile().id.clone(),
-            from_label: lease.notice_label(),
-            to_label: next.notice_label(),
+        tracing::info!(
+            from_profile = ?lease.profile().id,
+            to_profile = ?next.profile().id,
             used_percent,
-            resets_at,
-        })
+            %resets_at,
+            "switched Codex accounts before a usage limit"
+        );
+        Some(next)
     }
 
     pub(crate) fn observe_rate_limits(

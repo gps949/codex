@@ -87,16 +87,16 @@ The TUI `/account` picker has **Accounts**, **Strategy**, and **Help** tabs. Fol
 
 ## Use quota fully and keep the pool available longer
 
-The default strategy, **fill-first**, follows account priority: smaller numbers are preferred. For example:
+The default strategy, **smart**, follows account priority: smaller numbers are preferred. It makes one exception: when an account still has weekly quota that would expire soon, new turns use that account first. The lead time depends on how much is left, from two days before the reset for a full week to a few hours for the last 10%. For example:
 
 ```sh
 codex account set "Personal" --priority 0
 codex account set "Work" --priority 10
 ```
 
-**earliest-reset** selects eligible accounts whose observed reset is due soonest, preferring idle primary windows so their countdown can start. **least-used** prefers the eligible account with the most remaining headroom across its 5-hour and weekly windows (lowest bottleneck usage percentage, without treating unknown windows as 0%). Reset times and available quota come from observations; they are not a guarantee of runtime. Choose a strategy with the command in the table above.
+**fill-first** follows priority without the exception. **earliest-reset** selects eligible accounts whose observed reset is due soonest, preferring idle primary windows so their countdown can start. **least-used** prefers the eligible account with the most remaining headroom across its 5-hour and weekly windows (lowest bottleneck usage percentage, without treating unknown windows as 0%). Reset times and available quota come from observations; they are not a guarantee of runtime. Choose a strategy with the command in the table above.
 
-Codex normally switches at **95% observed usage** when another account is eligible — both at turn entry and cleanly between tool-execution steps in long multi-step turns (as well as before/during context compaction), syncing the session rate-limit view immediately after switching. The remaining quota stays available as a fallback after other accounts run out. Changing the threshold trades a larger margin against more account switches; it does not increase any account's quota.
+Codex normally switches at **95% observed usage** when another account is eligible — at the start of a turn. While a turn is running it waits until **98%**, because every switch resends the conversation. Returning to a preferred account also waits for the next turn. Switches that continue on their own are not announced; Codex shows a message only when you need to act, or when paid credits are used. The remaining quota stays available as a fallback after other accounts run out. Changing the threshold trades a larger margin against more account switches; it does not increase any account's quota.
 
 **Standby warmup** is enabled by default. It sends a small generating request to an eligible idle standby account to try to start its primary window without changing the account used by your task. Maintenance uses the lowest reasoning effort supported by its model and asks for a one-digit reply. This still consumes some quota. Completed or interrupted attempts are protected from repeated generation for five hours while quota-only checks can confirm their result. Near an early switch, warmup checks can accelerate to five-minute intervals. Leave it enabled for sustained use; turn it off when preserving every unused standby allocation matters more than starting its countdown early.
 
@@ -139,7 +139,7 @@ Run `codex account config show` to inspect effective settings. CLI setters save 
 
 ```toml
 [account_pool]
-rotation_strategy = "fill_first" # or "earliest_reset" / "least_used"
+rotation_strategy = "smart" # or "fill_first" / "earliest_reset" / "least_used"
 return_to_preferred = true
 preemptive_switch_percent = 95
 window_warmup = true
@@ -151,16 +151,16 @@ auto_reset_credit_min_wait_minutes = 60
 use_overage_credits = true
 ```
 
-| Setting                              | Meaning                                                                                                                      |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `return_to_preferred`                | Return to a lower-priority-number account after its cooldown expires. Set `false` to stay with the current eligible account. |
-| `preemptive_switch_percent`          | Early rotation threshold. Set `0` to disable early rotation; hard-limit failover stays enabled.                              |
-| `window_warmup_interval_minutes`     | Cadence for background warmup passes; values below 5 are clamped to 5.                                                       |
-| `resume_after_reset`                 | Enable cancellable waiting for an exhausted pooled turn.                                                                     |
-| `max_reset_wait_minutes`             | Cumulative waiting allowance for one turn across retries and sampling steps, capped at 1440 minutes; `0` disables waiting.   |
-| `auto_reset_credits`                 | `never` saves credits; `when_pool_exhausted` enables the rule described above.                                               |
-| `auto_reset_credit_min_wait_minutes` | Skip automatic redemption when a natural reset is within this many minutes.                                                  |
-| `use_overage_credits`                | Use paid account credits (Extra Usage) only after all free subscription windows exhaust; return automatically on recovery.   |
+| Setting                              | Meaning                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `return_to_preferred`                | Return to a lower-priority-number account when a new turn starts after its cooldown. Set `false` to stay with the current eligible account. |
+| `preemptive_switch_percent`          | Early rotation threshold at turn start; at least 98 during a turn. Set `0` to disable early rotation; hard-limit failover stays enabled.    |
+| `window_warmup_interval_minutes`     | Cadence for background warmup passes; values below 5 are clamped to 5.                                                                      |
+| `resume_after_reset`                 | Enable cancellable waiting for an exhausted pooled turn.                                                                                    |
+| `max_reset_wait_minutes`             | Cumulative waiting allowance for one turn across retries and sampling steps, capped at 1440 minutes; `0` disables waiting.                  |
+| `auto_reset_credits`                 | `never` saves credits; `when_pool_exhausted` enables the rule described above.                                                              |
+| `auto_reset_credit_min_wait_minutes` | Skip automatic redemption when a natural reset is within this many minutes.                                                                 |
+| `use_overage_credits`                | Use paid account credits (Extra Usage) only after all free subscription windows exhaust; return automatically on recovery.                  |
 
 Each setting also has a CLI setter:
 
@@ -179,7 +179,7 @@ codex account config set-use-overage-credits true
 
 These are independent examples. Check `config show` after a change: higher-priority configuration or launch overrides can change the effective value. Warmup cadence setters accept 5–1440 minutes; wait setters accept 0–1440.
 
-To favor uninterrupted use, try `earliest_reset` with warmup enabled. To preserve standby quota, keep `fill_first` and set `window_warmup = false`. To avoid returning to a preferred account mid-session, set `return_to_preferred = false`. Start with one change and inspect its effect in `/account`.
+To favor uninterrupted use, try `earliest_reset` with warmup enabled. To preserve standby quota, use `fill_first` and set `window_warmup = false`. To avoid returning to a preferred account between turns, set `return_to_preferred = false`. Start with one change and inspect its effect in `/account`.
 
 ## Use from a phone
 

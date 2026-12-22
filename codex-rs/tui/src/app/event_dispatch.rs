@@ -2379,6 +2379,7 @@ impl App {
                         .await;
                         let strategy = self.config.account_pool.effective_rotation_strategy();
                         let label = match strategy {
+                            codex_config::AccountPoolRotationStrategy::Smart => "smart",
                             codex_config::AccountPoolRotationStrategy::FillFirst => "fill-first",
                             codex_config::AccountPoolRotationStrategy::EarliestReset => {
                                 "earliest-reset"

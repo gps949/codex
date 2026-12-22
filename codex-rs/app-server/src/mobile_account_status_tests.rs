@@ -213,7 +213,7 @@ fn mobile_account_settings_explain_effective_controls() {
     config.preemptive_switch_percent = Some(0.0);
     insta::assert_snapshot!(settings(&config), @"
     Pool settings
-    Strategy: fill-first — use preferred accounts first
+    Strategy: smart — follow priority, but use weekly quota before it expires
     Early rotation: off
     Return to preferred: true
     Warmup: off; every 5 min, uses a tiny request
@@ -225,7 +225,7 @@ fn mobile_account_settings_explain_effective_controls() {
     /account overview
     /account refresh [all|<label|@selector>]
     /account enable|disable <label|@selector>
-    /account strategy fill-first|earliest-reset|least-used
+    /account strategy smart|fill-first|earliest-reset|least-used
     /account warmup on|off
     /account resume on|off
     /account wait <minutes: 0..1440>

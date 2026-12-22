@@ -82,10 +82,10 @@ fn quick_strategy_offers_explicit_values_with_the_effective_strategy_marked() {
     );
     assert_eq!(
         question.choices[0].action,
-        MenuAction::SetStrategy(codex_config::AccountPoolRotationStrategy::FillFirst)
+        MenuAction::SetStrategy(codex_config::AccountPoolRotationStrategy::Smart)
     );
     assert_eq!(
-        question.choices[1].action,
+        question.choices[2].action,
         MenuAction::SetStrategy(codex_config::AccountPoolRotationStrategy::EarliestReset)
     );
     insta::assert_snapshot!("mobile_quick_strategy", render(question));

@@ -132,36 +132,49 @@ fn directive_for_retry_mode(
     }
 }
 
-/// How the turn proceeds after an automatic account switch, for user-facing messaging.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum AccountSwitchContinuation {
-    /// The turn continues automatically on the newly selected account.
-    Automatic,
-    /// Visible partial output blocked automatic replay; the user must re-send their message.
-    ResendRequired,
-}
-
-/// Builds the user-facing message for a completed account rotation, naming the account that took
-/// over. Returns `None` when no account is schedulable; the pool-exhausted message covers that.
-pub(crate) fn account_switch_message(
+/// Tells the user to resend after visible partial output blocked an automatic replay. Switches that
+/// continue on their own are not announced. Returns `None` when no account is schedulable; the
+/// pool-exhausted message covers that.
+pub(crate) fn resend_required_message(
     execution_auth: &ExecutionAuth,
     failed_lease: &ExecutionAuthLease,
-    continuation: AccountSwitchContinuation,
 ) -> Option<String> {
-    let active = execution_auth.active_lease()?;
-    let to_label = active.notice_label()?;
+    let to_label = execution_auth.active_lease()?.notice_label()?;
     let from = failed_lease
         .notice_label()
         .unwrap_or_else(|| "the previous account".to_string());
-    let suffix = match continuation {
-        AccountSwitchContinuation::Automatic => "The turn continues automatically.",
-        AccountSwitchContinuation::ResendRequired => {
-            "Partial output could not be replayed safely; re-send your message to continue on the new account."
-        }
-    };
     Some(format!(
-        "Codex account {from} became unavailable; switched to {to_label}. {suffix}"
+        "Codex account {from} became unavailable; switched to {to_label}. Partial output could not be replayed safely; re-send your message to continue on the new account."
     ))
+}
+
+/// Names an account that needs a new sign-in after the turn moved on without it. Quota switches
+/// resolve themselves, so they return `None`.
+pub(crate) fn sign_in_required_message(
+    execution_auth: &ExecutionAuth,
+    failed_lease: &ExecutionAuthLease,
+    transition: AccountFailoverTransition,
+) -> Option<String> {
+    let failed_id = &failed_lease.account_lease()?.profile().id;
+    let needs_sign_in = transition == AccountFailoverTransition::Rebound
+        && execution_auth
+            .account_pool()?
+            .snapshots()
+            .iter()
+            .any(|account| {
+                account.profile.id == *failed_id
+                    && matches!(
+                        account.availability,
+                        AccountAvailability::AuthenticationUnavailable { .. }
+                    )
+            });
+    let to_label = execution_auth.active_lease()?.notice_label()?;
+    let from = failed_lease.notice_label()?;
+    needs_sign_in.then(|| {
+        format!(
+            "Codex account {from} needs you to sign in again; switched to {to_label} and the turn continues. Sign in from `codex account manage`."
+        )
+    })
 }
 
 /// Earliest known cooldown or active-window reset across exhausted enabled pool profiles.
@@ -213,18 +226,6 @@ pub(crate) fn earliest_exhausted_reset_in_pool(
             | AccountAvailability::Disabled => None,
         })
         .min()
-}
-
-pub(crate) fn preemptive_switch_message(
-    switch: &crate::execution_auth::PreemptiveSwitch,
-) -> String {
-    format!(
-        "Switched to Codex account {}: account {} reached {:.0}% of a usage window (resets at {}).",
-        switch.to_label,
-        switch.from_label,
-        switch.used_percent,
-        codex_login::format_exhausted_reset(switch.resets_at),
-    )
 }
 
 pub(crate) fn recovery_continuation_message(execution_auth: &ExecutionAuth) -> String {

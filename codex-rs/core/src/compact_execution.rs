@@ -26,16 +26,13 @@ use crate::execution_auth::ExecutionAuthBinding;
 use crate::execution_auth::ExecutionAuthMode;
 use crate::failover::FailoverCause;
 use crate::failover_checkpoint::SamplingAttemptCheckpoint;
-use crate::failover_turn::AccountFailoverTransition;
-use crate::failover_turn::AccountSwitchContinuation;
 use crate::failover_turn::SamplingFailoverDirective;
-use crate::failover_turn::account_switch_message;
 use crate::failover_turn::earliest_exhausted_reset;
 use crate::failover_turn::handle_sampling_failover;
 use crate::failover_turn::pool_unavailable_error;
-use crate::failover_turn::preemptive_switch_message;
 use crate::failover_turn::recovery_continuation_message;
 use crate::failover_turn::reset_credit_rescue_message;
+use crate::failover_turn::sign_in_required_message;
 use crate::failover_turn::sync_session_rate_limits_with_active_account;
 use crate::opaque_history_migration::AccountTransitionTargetProfile;
 use crate::opaque_history_migration::preflight_account_transition;
@@ -90,22 +87,11 @@ impl LocalCompactionExecution {
         };
         if api_target.is_none()
             && mode.multi_account_enabled()
-            && let Some(threshold) = turn
-                .config
-                .account_pool
-                .effective_preemptive_switch_percent()
-            && let Some(switch) = execution_auth.preemptive_rotation(threshold)
+            && let Some(threshold) = turn.config.account_pool.effective_mid_turn_switch_percent()
+            && execution_auth.preemptive_rotation(threshold).is_some()
         {
             execution_auth.compatibility_auth_manager().reload().await;
             sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
-            session
-                .send_event(
-                    turn,
-                    EventMsg::Warning(WarningEvent {
-                        message: preemptive_switch_message(&switch),
-                    }),
-                )
-                .await;
         }
         let binding = mode
             .capture_binding()
@@ -216,12 +202,8 @@ impl LocalCompactionExecution {
                 }
                 execution_auth.compatibility_auth_manager().reload().await;
                 sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
-                if transition == AccountFailoverTransition::Rebound
-                    && let Some(message) = account_switch_message(
-                        execution_auth,
-                        &failed_lease,
-                        AccountSwitchContinuation::Automatic,
-                    )
+                if let Some(message) =
+                    sign_in_required_message(execution_auth, &failed_lease, transition)
                 {
                     session
                         .send_event(turn, EventMsg::Warning(WarningEvent { message }))

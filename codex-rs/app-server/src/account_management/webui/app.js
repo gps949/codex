@@ -492,7 +492,9 @@
             ? "Earliest reset"
             : settings.rotation_strategy === "least_used"
               ? "Most remaining quota"
-              : "Priority order",
+              : settings.rotation_strategy === "fill_first"
+                ? "Priority order"
+                : "Smart",
         ),
         warmup: t(settings.window_warmup === false ? "Off" : "On"),
         overage: t(settings.use_overage_credits === false ? "Off" : "On"),
@@ -1893,10 +1895,11 @@
         "rotation_strategy",
         "Selection strategy",
         "select",
-        "fill_first",
-        "Priority order prefers lower priority numbers. Earliest reset prefers the eligible account whose quota resets first. Most remaining quota prefers the account with the most headroom across 5h and weekly limits.",
+        "smart",
+        "Smart follows priority, but first uses weekly quota that is about to expire. Priority order prefers lower priority numbers. Earliest reset prefers the eligible account whose quota resets first. Most remaining quota prefers the account with the most headroom across 5h and weekly limits.",
         {
           options: [
+            ["smart", t("Smart")],
             ["fill_first", t("Priority order")],
             ["earliest_reset", t("Earliest reset")],
             ["least_used", t("Most remaining quota")],
@@ -1908,7 +1911,7 @@
         "Switch before used quota (%)",
         "number",
         95,
-        "Switch before a hard limit. Use 0 or 100 to disable this threshold.",
+        "Switch before a hard limit. A running turn waits until at least 98%. Use 0 or 100 to disable this threshold.",
         { min: 0, max: 100, step: "any", required: true },
       ],
       [

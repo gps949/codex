@@ -732,8 +732,7 @@ async fn quota_after_durable_assistant_output_continues_from_history() -> anyhow
     }
 
     assert_eq!(errors, Vec::new());
-    assert_eq!(switch_warnings.len(), 1);
-    assert!(switch_warnings[0].contains("continues automatically"));
+    assert_eq!(switch_warnings, Vec::<String>::new());
     let requests = requests.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(
@@ -903,9 +902,9 @@ async fn no_eligible_target_rejects_next_turn_without_sampling() -> anyhow::Resu
         });
     let fixture = builder.build_with_auto_env(&server).await?;
 
-    for (prompt, expected_switch_count) in [
-        ("exhaust the pool", 1),
-        ("do not sample without an eligible account", 0),
+    for prompt in [
+        "exhaust the pool",
+        "do not sample without an eligible account",
     ] {
         fixture
             .codex
@@ -925,14 +924,10 @@ async fn no_eligible_target_rejects_next_turn_without_sampling() -> anyhow::Resu
             }
         }
         assert_eq!(errors, vec![Some(CodexErrorInfo::UsageLimitExceeded)]);
-        assert_eq!(
-            warnings
+        assert!(
+            !warnings
                 .iter()
-                .filter(|warning| {
-                    warning.contains("switched to `backup-acct@example.com` (`backup-acct`)")
-                })
-                .count(),
-            expected_switch_count,
+                .any(|warning| warning.contains("switched to"))
         );
         assert_eq!(
             warnings

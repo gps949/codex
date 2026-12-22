@@ -4,6 +4,8 @@ use serde::Serialize;
 
 /// Default usage percentage that triggers a preemptive account rotation.
 const DEFAULT_PREEMPTIVE_SWITCH_PERCENT: f64 = 95.0;
+/// A switch in the middle of a turn resends its whole history, so it waits until the limit is close.
+const MIN_MID_TURN_SWITCH_PERCENT: f64 = 98.0;
 
 /// Default minimum distance to the next natural quota reset before a reset
 /// credit is worth redeeming automatically.
@@ -29,8 +31,11 @@ pub enum AutoResetCredits {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountPoolRotationStrategy {
-    /// Prefer the lowest `priority` value among eligible profiles (default).
+    /// Follow `priority`, but first use accounts whose remaining weekly quota would otherwise
+    /// expire unused (default).
     #[default]
+    Smart,
+    /// Prefer the lowest `priority` value among eligible profiles.
     FillFirst,
     /// Prefer the eligible profile whose observed rate-limit window resets soonest.
     /// Idle 5h windows (0% used) are preferred over already-started future windows so real
@@ -53,14 +58,16 @@ const DEFAULT_WINDOW_WARMUP_INTERVAL_MINUTES: u64 = 5;
 #[schemars(deny_unknown_fields)]
 pub struct AccountPoolConfigToml {
     /// Rotate the active account before a hard usage-limit failure once its observed usage for
-    /// any rate-limit window reaches this percentage. Defaults to 95. Values outside the
-    /// exclusive (0, 100) range disable preemptive switching.
+    /// any rate-limit window reaches this percentage. Defaults to 95. Within a running turn the
+    /// switch waits until at least 98. Values outside the exclusive (0, 100) range disable
+    /// preemptive switching.
     pub preemptive_switch_percent: Option<f64>,
     /// Return to the most preferred (lowest priority value) account when its quota cooldown
-    /// expires instead of staying on the currently active account. Defaults to true.
+    /// expires instead of staying on the currently active account. The return happens when a new
+    /// turn starts, never in the middle of one. Defaults to true.
     pub return_to_preferred: Option<bool>,
     /// Automatic account selection strategy when failover or `/account` automatic mode runs.
-    /// Defaults to `fill_first`.
+    /// Defaults to `smart`.
     pub rotation_strategy: Option<AccountPoolRotationStrategy>,
     /// When the scheduler may automatically redeem an earned rate-limit reset credit.
     /// Defaults to `never`: some users prefer waiting out a nearby natural reset or saving
@@ -107,6 +114,12 @@ impl AccountPoolConfigToml {
         (percent > 0.0 && percent < 100.0).then_some(percent)
     }
 
+    /// Threshold between the steps of a running turn; never below the turn-start threshold.
+    pub fn effective_mid_turn_switch_percent(&self) -> Option<f64> {
+        self.effective_preemptive_switch_percent()
+            .map(|percent| percent.max(MIN_MID_TURN_SWITCH_PERCENT))
+    }
+
     pub fn effective_return_to_preferred(&self) -> bool {
         self.return_to_preferred.unwrap_or(true)
     }
@@ -148,10 +161,10 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn rotation_strategy_defaults_to_fill_first() {
+    fn rotation_strategy_defaults_to_smart() {
         assert_eq!(
             AccountPoolConfigToml::default().effective_rotation_strategy(),
-            AccountPoolRotationStrategy::FillFirst
+            AccountPoolRotationStrategy::Smart
         );
     }
 
@@ -183,6 +196,7 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(config.effective_preemptive_switch_percent(), None);
+            assert_eq!(config.effective_mid_turn_switch_percent(), None);
         }
     }
 

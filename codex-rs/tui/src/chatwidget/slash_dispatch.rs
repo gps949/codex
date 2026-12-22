@@ -1588,7 +1588,7 @@ impl ChatWidget {
         }
         if lower == "help" {
             self.add_info_message(
-                "Usage: /account [refresh | auto [--force] | retry <name|id> | use <name|id> | strategy [fill-first|earliest-reset|least-used] | overage-credits [on|off] | <name|id>]"
+                "Usage: /account [refresh | auto [--force] | retry <name|id> | use <name|id> | strategy [smart|fill-first|earliest-reset|least-used] | overage-credits [on|off] | <name|id>]"
                     .to_string(),
                 /*hint*/ None,
             );
@@ -1637,19 +1637,21 @@ impl ChatWidget {
             let rest = trimmed["strategy".len()..].trim();
             if rest.is_empty() {
                 let label = match self.config_ref().account_pool.effective_rotation_strategy() {
+                    codex_config::AccountPoolRotationStrategy::Smart => "smart",
                     codex_config::AccountPoolRotationStrategy::FillFirst => "fill-first",
                     codex_config::AccountPoolRotationStrategy::EarliestReset => "earliest-reset",
                     codex_config::AccountPoolRotationStrategy::LeastUsed => "least-used",
                 };
                 self.add_info_message(
                     format!(
-                        "Account rotation strategy is {label}. Pass fill-first, earliest-reset, or least-used to change it."
+                        "Account rotation strategy is {label}. Pass smart, fill-first, earliest-reset, or least-used to change it."
                     ),
                     /*hint*/ None,
                 );
                 return;
             }
             let strategy = match rest.to_ascii_lowercase().as_str() {
+                "smart" => codex_config::AccountPoolRotationStrategy::Smart,
                 "fill-first" | "fill_first" => codex_config::AccountPoolRotationStrategy::FillFirst,
                 "earliest-reset" | "earliest_reset" => {
                     codex_config::AccountPoolRotationStrategy::EarliestReset
@@ -1657,7 +1659,7 @@ impl ChatWidget {
                 "least-used" | "least_used" => codex_config::AccountPoolRotationStrategy::LeastUsed,
                 _ => {
                     self.add_error_message(
-                        "Usage: /account strategy [fill-first|earliest-reset|least-used]"
+                        "Usage: /account strategy [smart|fill-first|earliest-reset|least-used]"
                             .to_string(),
                     );
                     return;

@@ -17,6 +17,9 @@ pub(super) fn chinese(english: &str) -> Option<&'static str> {
         "Invalid settings JSON: {}" => "设置 JSON 无效：{}",
         "Settings must be an object" => "设置必须是 JSON 对象",
         "Unsupported account pool setting" => "不支持此账号池设置",
+        "Follow priority, but use weekly quota before it expires" => {
+            "按优先级使用，并先用掉快到期的周额度"
+        }
         "Keep using an account until early switch or exhaustion" => {
             "持续使用同一账号，直到提前切换或额度耗尽"
         }

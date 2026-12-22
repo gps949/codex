@@ -33,9 +33,7 @@ use crate::execution_auth::ExecutionAuthMode;
 use crate::execution_provenance::sampling_execution_provenance;
 use crate::execution_provenance::set_sampling_execution_provenance;
 use crate::failover_checkpoint::SamplingHistoryCursor;
-use crate::failover_turn::AccountSwitchContinuation;
 use crate::failover_turn::SamplingFailoverDirective;
-use crate::failover_turn::account_switch_message;
 use crate::failover_turn::handle_sampling_failover;
 use crate::failover_turn::pool_exhausted_message;
 use crate::failover_turn::pool_unavailable_error;
@@ -385,27 +383,24 @@ pub(crate) async fn run_turn(
         }
     }
     let multi_account_enabled = execution_auth_mode.multi_account_enabled();
-    // Rotate away from a nearly exhausted account at the turn boundary, before any transport or
-    // step state exists, so the switch costs nothing and the turn cannot hit the limit mid-response.
-    if multi_account_enabled
-        && let Some(threshold) = turn_context
+    // Change accounts at the turn boundary, before any transport or step state exists. An optional
+    // move must not strand history that only the current account can read.
+    let moved_account = multi_account_enabled
+        && !history_contains_opaque_compaction(sess.clone_history().await.annotated_items())
+        && execution_auth.select_account_for_new_turn();
+    // Leaving a nearly exhausted account here keeps the turn from hitting the limit mid-response.
+    let left_depleted_account = multi_account_enabled
+        && turn_context
             .config
             .account_pool
             .effective_preemptive_switch_percent()
-        && let Some(switch) = execution_auth.preemptive_rotation(threshold)
-    {
+            .is_some_and(|threshold| execution_auth.preemptive_rotation(threshold).is_some());
+    if moved_account || left_depleted_account {
         execution_auth.compatibility_auth_manager().reload().await;
         crate::failover_turn::sync_session_rate_limits_with_active_account(
             sess.as_ref(),
             &turn_context,
             execution_auth.as_ref(),
-        )
-        .await;
-        sess.send_event(
-            &turn_context,
-            EventMsg::Warning(WarningEvent {
-                message: crate::failover_turn::preemptive_switch_message(&switch),
-            }),
         )
         .await;
     }
@@ -831,15 +826,15 @@ pub(crate) async fn run_turn(
             && let Some(threshold) = turn_context
                 .config
                 .account_pool
-                .effective_preemptive_switch_percent()
+                .effective_mid_turn_switch_percent()
             && Box::pin(async {
                 if history_contains_opaque_compaction(sess.clone_history().await.annotated_items())
                 {
                     return false;
                 }
-                let Some(switch) = execution_auth.preemptive_rotation(threshold) else {
+                if execution_auth.preemptive_rotation(threshold).is_none() {
                     return false;
-                };
+                }
                 execution_auth.compatibility_auth_manager().reload().await;
                 turn_context
                     .extension_data
@@ -849,13 +844,6 @@ pub(crate) async fn run_turn(
                     sess.as_ref(),
                     &turn_context,
                     execution_auth.as_ref(),
-                )
-                .await;
-                sess.send_event(
-                    &turn_context,
-                    EventMsg::Warning(WarningEvent {
-                        message: crate::failover_turn::preemptive_switch_message(&switch),
-                    }),
                 )
                 .await;
                 true
@@ -2976,14 +2964,11 @@ async fn run_sampling_request(
                                 execution_auth.as_ref(),
                             )
                             .await;
-                            if transition
-                                == crate::failover_turn::AccountFailoverTransition::Rebound
-                                && let Some(message) = account_switch_message(
-                                    execution_auth.as_ref(),
-                                    execution_lease,
-                                    AccountSwitchContinuation::Automatic,
-                                )
-                            {
+                            if let Some(message) = crate::failover_turn::sign_in_required_message(
+                                execution_auth.as_ref(),
+                                execution_lease,
+                                transition,
+                            ) {
                                 sess.send_event(
                                     &turn_context,
                                     EventMsg::Warning(WarningEvent { message }),
@@ -3031,10 +3016,9 @@ async fn run_sampling_request(
                                     execution_auth.as_ref(),
                                 )
                                 .await;
-                                if let Some(message) = account_switch_message(
+                                if let Some(message) = crate::failover_turn::resend_required_message(
                                     execution_auth.as_ref(),
                                     execution_lease,
-                                    AccountSwitchContinuation::ResendRequired,
                                 ) {
                                     sess.send_event(
                                         &turn_context,

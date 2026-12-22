@@ -379,6 +379,7 @@ impl FrozenAccountInventory {
                 );
                 let choices = match page {
                     0 => vec![nav("Rotation strategy", "轮换策略", match settings.effective_rotation_strategy() {
+                            codex_config::AccountPoolRotationStrategy::Smart => language.text("Smart", "智能"),
                             codex_config::AccountPoolRotationStrategy::FillFirst => language.text("By priority", "按优先级"),
                             codex_config::AccountPoolRotationStrategy::EarliestReset => language.text("By reset time", "按重置时间"),
                             codex_config::AccountPoolRotationStrategy::LeastUsed => language.text("By remaining quota", "按剩余额度"),

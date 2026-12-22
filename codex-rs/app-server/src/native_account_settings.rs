@@ -21,41 +21,29 @@ pub(super) fn setting_change(
     let (key, value, description) = match index {
         0 => {
             let current = settings.effective_rotation_strategy();
+            use codex_config::AccountPoolRotationStrategy::*;
             let next = match current {
-                codex_config::AccountPoolRotationStrategy::FillFirst => {
-                    codex_config::AccountPoolRotationStrategy::EarliestReset
-                }
-                codex_config::AccountPoolRotationStrategy::EarliestReset => {
-                    codex_config::AccountPoolRotationStrategy::LeastUsed
-                }
-                codex_config::AccountPoolRotationStrategy::LeastUsed => {
-                    codex_config::AccountPoolRotationStrategy::FillFirst
-                }
+                Smart => FillFirst,
+                FillFirst => EarliestReset,
+                EarliestReset => LeastUsed,
+                LeastUsed => Smart,
             };
-            let description = match (current, next) {
-                (
-                    codex_config::AccountPoolRotationStrategy::FillFirst,
-                    codex_config::AccountPoolRotationStrategy::EarliestReset,
-                ) => language.text(
-                    "Rotation: fill first → earliest reset",
-                    "轮换：顺序用完 → 最早重置优先",
-                ),
-                (
-                    codex_config::AccountPoolRotationStrategy::EarliestReset,
-                    codex_config::AccountPoolRotationStrategy::LeastUsed,
-                ) => language.text(
-                    "Rotation: earliest reset → least used",
-                    "轮换：最早重置优先 → 剩余额度优先",
-                ),
-                _ => language.text(
-                    "Rotation: least used → fill first",
-                    "轮换：剩余额度优先 → 顺序用完",
-                ),
+            let name = |strategy| match strategy {
+                Smart => language.text("smart", "智能"),
+                FillFirst => language.text("fill first", "顺序用完"),
+                EarliestReset => language.text("earliest reset", "最早重置优先"),
+                LeastUsed => language.text("least used", "剩余额度优先"),
             };
+            let description = format!(
+                "{}{} → {}",
+                language.text("Rotation: ", "轮换："),
+                name(current),
+                name(next)
+            );
             (
                 "rotation_strategy",
                 serde_json::to_value(next)?,
-                description.into(),
+                description,
             )
         }
         1 => (

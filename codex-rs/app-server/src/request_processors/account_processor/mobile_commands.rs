@@ -423,10 +423,11 @@ impl AccountRequestProcessor {
             (_, "strategy") => {
                 let strategy = match value {
                     "" => self.load_latest_config().await.account_pool.effective_rotation_strategy(),
+                    "smart" => codex_config::AccountPoolRotationStrategy::Smart,
                     "fill-first" | "fill_first" => codex_config::AccountPoolRotationStrategy::FillFirst,
                     "earliest-reset" | "earliest_reset" => codex_config::AccountPoolRotationStrategy::EarliestReset,
                     "least-used" | "least_used" => codex_config::AccountPoolRotationStrategy::LeastUsed,
-                    _ => return Err(invalid_request("Usage: /account strategy [fill-first|earliest-reset|least-used]")),
+                    _ => return Err(invalid_request("Usage: /account strategy [smart|fill-first|earliest-reset|least-used]")),
                 };
                 if !value.is_empty() {
                     let value = serde_json::to_value(strategy).map_err(|err| internal_error(err.to_string()))?;
@@ -438,13 +439,14 @@ impl AccountRequestProcessor {
                     }
                 }
                 let name = match strategy {
+                    codex_config::AccountPoolRotationStrategy::Smart => "smart",
                     codex_config::AccountPoolRotationStrategy::FillFirst => "fill-first",
                     codex_config::AccountPoolRotationStrategy::EarliestReset => "earliest-reset",
                     codex_config::AccountPoolRotationStrategy::LeastUsed => "least-used",
                 };
                 Ok(format!("Strategy: {name}\nUsed at the next automatic selection. Select now: /account auto"))
             }
-            (_, "help") if value.is_empty() => Ok("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account auto — let the strategy select now\n/account strategy [fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.".into()),
+            (_, "help") if value.is_empty() => Ok("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account auto — let the strategy select now\n/account strategy [smart|fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.".into()),
             _ => Err(invalid_request("Unknown /account command. Use /account help.")),
         }
     }

@@ -16,7 +16,7 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
         "" => return Ok(None),
         "b" | "l" => {
             let values = serde_json::json!({
-                "rotation_strategy": if choice == "l" { "earliest_reset" } else { "fill_first" },
+                "rotation_strategy": if choice == "l" { "earliest_reset" } else { "smart" },
                 "preemptive_switch_percent":95,
                 "return_to_preferred": choice == "b",
                 "window_warmup":true,
@@ -50,6 +50,10 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
                 (
                     "rotation_strategy",
                     vec![
+                        (
+                            "smart",
+                            "Follow priority, but use weekly quota before it expires",
+                        ),
                         (
                             "fill_first",
                             "Keep using an account until early switch or exhaustion",

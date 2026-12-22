@@ -801,7 +801,7 @@ enum AccountConfigSubcommand {
     /// Print `[account_pool]` settings from config.toml.
     Show,
 
-    /// Set automatic account selection strategy (`fill_first`, `earliest_reset`, or `least_used`).
+    /// Set automatic account selection strategy (`smart`, `fill_first`, `earliest_reset`, or `least_used`).
     SetRotationStrategy {
         /// Rotation strategy name.
         strategy: String,

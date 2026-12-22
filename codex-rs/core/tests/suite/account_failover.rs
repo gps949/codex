@@ -823,19 +823,14 @@ async fn usage_limit_rotates_to_backup_account_and_completes_turn(
         }]))
         .await?;
 
-    let warning = wait_for_event(&codex, |msg| matches!(msg, EventMsg::Warning(_))).await;
-    let EventMsg::Warning(warning) = warning else {
-        unreachable!();
-    };
+    let event = wait_for_event(&codex, |msg| {
+        matches!(msg, EventMsg::Warning(_) | EventMsg::TurnComplete(_))
+    })
+    .await;
     assert!(
-        warning
-            .message
-            .contains("switched to `backup-acct@example.com` (`backup-acct`)"),
-        "unexpected switch warning: {}",
-        warning.message
+        matches!(event, EventMsg::TurnComplete(_)),
+        "a switch that continues on its own is silent: {event:?}"
     );
-
-    wait_for_event(&codex, |msg| matches!(msg, EventMsg::TurnComplete(_))).await;
 
     let request_authorizations = server
         .received_requests()
@@ -1088,7 +1083,7 @@ async fn bound_401_permanent_refresh_failure_fails_over_in_the_turn_loop() -> an
         }
     }
     assert_eq!(switch_warnings.len(), 1);
-    assert!(switch_warnings[0].contains("backup-acct"));
+    assert!(switch_warnings[0].contains("needs you to sign in again"));
 
     assert_eq!(
         success.single_request().header("authorization"),

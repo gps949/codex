@@ -329,6 +329,9 @@ fn detail_at(
 
 pub(crate) fn settings(pool: &codex_config::AccountPoolConfigToml) -> String {
     let strategy = match pool.effective_rotation_strategy() {
+        codex_config::AccountPoolRotationStrategy::Smart => {
+            "smart — follow priority, but use weekly quota before it expires"
+        }
         codex_config::AccountPoolRotationStrategy::FillFirst => {
             "fill-first — use preferred accounts first"
         }
@@ -341,7 +344,12 @@ pub(crate) fn settings(pool: &codex_config::AccountPoolConfigToml) -> String {
     };
     let early = pool
         .effective_preemptive_switch_percent()
-        .map(|percent| format!("{percent:.0}% used; saved remainder stays reusable"))
+        .zip(pool.effective_mid_turn_switch_percent())
+        .map(|(percent, mid_turn)| {
+            format!(
+                "{percent:.0}% used ({mid_turn:.0}% while a turn runs); saved remainder stays reusable"
+            )
+        })
         .unwrap_or_else(|| "off".into());
     let warmup = if pool.effective_window_warmup() {
         "on"
@@ -367,7 +375,7 @@ pub(crate) fn settings(pool: &codex_config::AccountPoolConfigToml) -> String {
         "off"
     };
     format!(
-        "Pool settings\nStrategy: {strategy}\nEarly rotation: {early}\nReturn to preferred: {}\nWarmup: {warmup}; every {} min, uses a tiny request\nWait and resume: {resume}\nAuto reset credits: {credits}\nPaid overage credits: {overage_credits}\n\nControls\n/account overview\n/account refresh [all|<label|@selector>]\n/account enable|disable <label|@selector>\n/account strategy fill-first|earliest-reset|least-used\n/account warmup on|off\n/account resume on|off\n/account wait <minutes: 0..1440>\n/account reset-credits never|when-pool-exhausted\n/account overage-credits on|off\n\nQuota observations are not additive balances. Partial output or unresolved tools may require manual reconciliation.",
+        "Pool settings\nStrategy: {strategy}\nEarly rotation: {early}\nReturn to preferred: {}\nWarmup: {warmup}; every {} min, uses a tiny request\nWait and resume: {resume}\nAuto reset credits: {credits}\nPaid overage credits: {overage_credits}\n\nControls\n/account overview\n/account refresh [all|<label|@selector>]\n/account enable|disable <label|@selector>\n/account strategy smart|fill-first|earliest-reset|least-used\n/account warmup on|off\n/account resume on|off\n/account wait <minutes: 0..1440>\n/account reset-credits never|when-pool-exhausted\n/account overage-credits on|off\n\nQuota observations are not additive balances. Partial output or unresolved tools may require manual reconciliation.",
         pool.effective_return_to_preferred(),
         pool.effective_window_warmup_interval().as_secs() / 60,
     )
@@ -436,6 +444,7 @@ fn overview_at(
         .filter(|account| matches!(account.availability, AccountPoolAvailability::Disabled))
         .count();
     let strategy_name = match strategy {
+        codex_config::AccountPoolRotationStrategy::Smart => "smart",
         codex_config::AccountPoolRotationStrategy::FillFirst => "fill-first",
         codex_config::AccountPoolRotationStrategy::EarliestReset => "earliest-reset",
         codex_config::AccountPoolRotationStrategy::LeastUsed => "least-used",
