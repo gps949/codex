@@ -24,39 +24,6 @@ impl AccountManager {
         context.ensure_current().await?;
         let mut data = serde_json::Value::Null;
         let message = match operation {
-            AccountManagerOperation::ThreadModelAutomatic => {
-                let thread = match context {
-                    AccountOperationContext::ThreadMenu { thread, .. }
-                    | AccountOperationContext::AttachedMenu { thread, .. } => thread,
-                    AccountOperationContext::Independent
-                    | AccountOperationContext::NativeMenu(_) => {
-                        anyhow::bail!(
-                            "Open this action in the account menu of the conversation to change."
-                        );
-                    }
-                };
-                thread
-                    .update_thread_settings(codex_protocol::protocol::ThreadSettingsOverrides {
-                        model_selection_intent: Some(
-                            codex_protocol::protocol::ModelSelectionIntent::Automatic,
-                        ),
-                        ..Default::default()
-                    })
-                    .await?;
-                "This thread follows the saved model policy for new tasks. Active work and the global policy are unchanged.".into()
-            }
-            AccountManagerOperation::RoutingSave {
-                config,
-                expected_version,
-            } => {
-                return self.save_model_routing(config, expected_version).await;
-            }
-            AccountManagerOperation::RoutingPreview { task, config } => {
-                return self.preview_model_routing(&task, config).await;
-            }
-            AccountManagerOperation::RoutingRefreshModels => {
-                return self.refresh_routing_models().await;
-            }
             AccountManagerOperation::ManualResetReview {
                 owner_key,
                 idempotency_key,
@@ -85,26 +52,6 @@ impl AccountManager {
                 )?;
                 "Unconfirmed reset record archived. No credit was used and quota was not changed."
                     .into()
-            }
-            AccountManagerOperation::DecisionSave {
-                config,
-                credential,
-                consent,
-                expected_version,
-            } => {
-                return self
-                    .save_decision_advisor(config, credential, consent, expected_version)
-                    .await;
-            }
-            AccountManagerOperation::DecisionProbe {
-                config,
-                credential,
-                consent,
-                expected_version,
-            } => {
-                return self
-                    .probe_decision_advisor(config, credential, consent, expected_version)
-                    .await;
             }
             AccountManagerOperation::PrimaryUse { profile_id } => {
                 codex_login::PrimaryLoginStore::new(self.config.codex_home.to_path_buf())

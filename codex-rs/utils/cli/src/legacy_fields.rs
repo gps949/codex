@@ -31,7 +31,8 @@ pub(super) fn fields(path: &str) -> &'static str {
             suppress_unstable_features_warning thread_unload_delay_secs tool_output_token_limit tool_suggest
             tools tui web_search windows",
         ),
-        // Documented fork settings accepted per launch before upstream froze this list.
+        // Fork settings accepted per launch before upstream froze this list. The last two are
+        // retired and have no effect.
         "account_pool" | "decision_advisor" | "model_routing" => "**",
         "agents" => "* default_subagent_model default_subagent_reasoning_effort enabled interrupt_message
             job_max_runtime_seconds max_concurrent_threads_per_session max_depth max_threads",

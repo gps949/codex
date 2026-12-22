@@ -261,7 +261,6 @@ pub(super) mod tests {
 
     pub(in crate::app) fn test_thread_settings() -> ThreadSettings {
         ThreadSettings {
-            model_selection_intent: None,
             disabled_plugin_ids: Vec::new(),
             environments: None,
             cwd: test_path_buf("/tmp/thread-settings").abs().into(),

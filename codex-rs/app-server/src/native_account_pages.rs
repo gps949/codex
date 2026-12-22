@@ -104,22 +104,6 @@ impl FrozenAccountInventory {
                         MenuPage::Settings(0),
                     ),
                     nav(
-                        "Model selection",
-                        "模型选择",
-                        self.routing
-                            .as_ref()
-                            .map(|view| routing::summary(view, language))
-                            .unwrap_or_else(|| {
-                                language
-                                    .text(
-                                        "Policy unavailable; reload to retry",
-                                        "策略不可用；可重载重试",
-                                    )
-                                    .into()
-                            }),
-                        MenuPage::Routing(RoutingPage::Mode),
-                    ),
-                    nav(
                         "Host sign-in",
                         "主登录账号",
                         self.primary_summary(language, now),
@@ -150,7 +134,6 @@ impl FrozenAccountInventory {
                 }
                 MenuQuestion::new(language.text("Manage accounts", "管理账号"), choices)
             }
-            MenuPage::Routing(page) => self.routing_question(page, language),
             page @ (MenuPage::ResetReviews(_) | MenuPage::ResetRecord(_)) => {
                 self.reset_review_question(page, language)
             }

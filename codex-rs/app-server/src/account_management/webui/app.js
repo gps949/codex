@@ -284,29 +284,21 @@
     }
     if (!response.ok) {
       const secretOperation =
-        payload?.type === "apiAdd" ||
-        payload?.type === "apiReplaceKey" ||
-        payload?.type === "decisionSave" ||
-        payload?.type === "decisionProbe";
-      const decisionError =
-        payload?.type === "decisionSave" || payload?.type === "decisionProbe"
-          ? window.AccountManagerDecision.safeError(data.error)
-          : null;
+        payload?.type === "apiAdd" || payload?.type === "apiReplaceKey";
       const error = new Error(
-        decisionError ||
-          (secretOperation
+        secretOperation
+          ? t(
+              "The API credential operation failed (HTTP {status}). Check account status and the provider settings. Re-enter the key to try again.",
+              { status: response.status },
+            )
+          : url.pathname === "/api/session"
             ? t(
-                "The API credential operation failed (HTTP {status}). Check account status and the provider settings. Re-enter the key to try again.",
-                { status: response.status },
+                "Pairing was denied. Open the current pairing URL printed by the manager.",
               )
-            : url.pathname === "/api/session"
-              ? t(
-                  "Pairing was denied. Open the current pairing URL printed by the manager.",
-                )
-              : data.error ||
-                t("The account manager returned HTTP {status}.", {
-                  status: response.status,
-                })),
+            : data.error ||
+              t("The account manager returned HTTP {status}.", {
+                status: response.status,
+              }),
       );
       error.status = response.status;
       if (response.status === 401 || response.status === 403) setPaired(false);
@@ -454,25 +446,6 @@
       confirmOperation,
       busy: state.busy,
       accounts: inventory.accounts,
-    });
-    window.AccountManagerDecision.render(inventory.decisionAdvisor, {
-      element,
-      field,
-      button,
-      openDialog,
-      perform,
-      operation,
-      setBusy,
-      showResult,
-      busy: state.busy,
-    });
-    window.AccountManagerRouting.render(inventory.modelRouting, {
-      element,
-      field,
-      button,
-      perform,
-      operation,
-      busy: state.busy,
     });
     window.AccountManagerPrimary.render(
       inventory.primaryLogin,

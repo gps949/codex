@@ -171,7 +171,6 @@ stream_max_retries = 0
                         /*collaboration_mode*/ None,
                         /*output_schema*/ None,
                         /*cyber_access_program*/ None,
-                        codex_app_server_protocol::ModelSelectionIntent::FollowThread,
                         /*cloud_selection*/ None,
                     )
                     .await?;

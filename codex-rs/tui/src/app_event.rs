@@ -1690,10 +1690,6 @@ pub(crate) enum AppEvent {
 
     /// Update the current model slug in the running app and widget.
     UpdateModel(String),
-    /// Release the manual model pin for future tasks on the selected thread.
-    RestoreAutomaticModelSelection {
-        thread_id: ThreadId,
-    },
 
     /// A queued action may only change the chat on the backend that displayed the picker.
     ScopedModelPicker {

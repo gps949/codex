@@ -48,8 +48,6 @@ fn inventory() -> AccountManagerInventory {
     })
     .collect();
     AccountManagerInventory {
-        decision_advisor: None,
-        model_routing: None,
         reset_journals: vec![],
         primary_login: None,
         host_now: 1800000000,

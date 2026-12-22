@@ -2462,7 +2462,6 @@ impl AppServerSession {
         collaboration_mode: Option<codex_protocol::config_types::CollaborationMode>,
         output_schema: Option<serde_json::Value>,
         cyber_access_program: Option<codex_app_server_protocol::CyberAccessProgram>,
-        model_selection_intent: codex_app_server_protocol::ModelSelectionIntent,
         cloud_selection: Option<&user_message_submission::CloudTurnSettings>,
     ) -> Result<TurnStartResponse> {
         let mut params = TurnStartParams {
@@ -2475,7 +2474,6 @@ impl AppServerSession {
             ..TurnStartParams::default()
         };
         if self.thread_params_mode.settings_owner() == ThreadSettingsOwner::Client {
-            params.model_selection_intent = Some(model_selection_intent);
             let (sandbox_policy, permissions) =
                 turn_permissions_overrides(permissions_override, cwd.as_path())?;
             // Even an unchanged cwd would reset the thread's selected environments.
@@ -4619,7 +4617,6 @@ mod tests {
                 }),
                 Some(output_schema.clone()),
                 Some(CyberAccessProgram::DaybreakBlue.into()),
-                codex_app_server_protocol::ModelSelectionIntent::FollowThread,
                 /*cloud_selection*/ None,
             ),
             async {

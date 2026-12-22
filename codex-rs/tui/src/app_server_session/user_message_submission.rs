@@ -98,8 +98,6 @@ pub(crate) struct CloudTurnSettings {
 impl CloudTurnSettings {
     pub(super) fn apply(&self, params: &mut TurnStartParams) {
         if let Some(model) = &self.model {
-            params.model_selection_intent =
-                Some(codex_app_server_protocol::ModelSelectionIntent::Explicit);
             params.model = Some(model.model.clone());
             params.effort.clone_from(&model.effort);
         }
@@ -202,7 +200,6 @@ impl AppServerSession {
     {
         let AppCommand::UserTurn {
             turn_trigger,
-            cloud_submission,
             client_user_message_id,
             items,
             final_output_json_schema,
@@ -355,13 +352,6 @@ impl AppServerSession {
             collaboration_mode.clone(),
             final_output_json_schema.clone(),
             program.map(Into::into),
-            // Safety retries and recourse carry a deliberate model choice. Ordinary
-            // turns echo the visible model and must retain the thread's routing policy.
-            if *cloud_submission == CloudSubmissionIntent::UseKnownTurn {
-                codex_app_server_protocol::ModelSelectionIntent::Explicit
-            } else {
-                codex_app_server_protocol::ModelSelectionIntent::FollowThread
-            },
             selection.as_ref(),
         )
         .await

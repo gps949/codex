@@ -137,7 +137,6 @@ impl From<&TurnEnvironmentSelection> for ThreadEnvironmentView {
 
 #[derive(Clone, Debug)]
 pub struct ThreadConfigSnapshot {
-    pub model_selection_intent: Option<codex_protocol::protocol::ModelSelectionIntent>,
     /// Trusted host country inherited by future turns.
     pub request_country: RequestCountry,
     /// Host data inherited by future turns; not included in persisted settings.
@@ -206,7 +205,6 @@ impl ThreadConfigSnapshot {
 /// Thread settings overrides that app-server validates before starting a turn.
 #[derive(Clone, Default)]
 pub struct CodexThreadSettingsOverrides {
-    pub model_selection_intent: Option<codex_protocol::protocol::ModelSelectionIntent>,
     /// Omission preserves the runtime country.
     pub request_country: Option<RequestCountry>,
     /// Replaces the data captured by future turns. Omission preserves it.
@@ -1160,7 +1158,6 @@ impl CodexThread {
         overrides: CodexThreadSettingsOverrides,
     ) -> SessionSettingsUpdate {
         let CodexThreadSettingsOverrides {
-            model_selection_intent,
             request_country,
             turn_extension_init,
             environments: environment_requests,
@@ -1182,7 +1179,6 @@ impl CodexThread {
             disabled_plugin_ids,
         } = overrides;
         SessionSettingsUpdate {
-            model_selection_intent,
             requested_approvals_reviewer,
             turn_extension_init,
             step_settings: StepSettingsUpdate {

@@ -76,14 +76,13 @@ jobs:
         run: pipx run codespell --config .codespellrc --ignore-words .codespellignore
 
       - name: Prettier on fork-owned files
-        run: npx --yes prettier@3.5.3 --check FORK_MAINTENANCE.md fork/README.md fork/README.zh-CN.md fork/ACCOUNT_MANAGER.md fork/ACCOUNT_MANAGER.zh-CN.md fork/DECISION_MODELS.md fork/DECISION_MODELS.zh-CN.md fork/MODEL_ROUTING_DESIGN.md fork/MODEL_ROUTING_DESIGN.zh-CN.md .github/workflows/fork-ci.yml .github/workflows/fork-release.yml .github/workflows/upstream-sync-check.yml codex-rs/app-server/src/account_management/webui
+        run: npx --yes prettier@3.5.3 --check FORK_MAINTENANCE.md fork/README.md fork/README.zh-CN.md fork/ACCOUNT_MANAGER.md fork/ACCOUNT_MANAGER.zh-CN.md .github/workflows/fork-ci.yml .github/workflows/fork-release.yml .github/workflows/upstream-sync-check.yml codex-rs/app-server/src/account_management/webui
 
       - name: Account manager browser lifecycle
         if: steps.changes.outputs.rust_needed == 'true'
         run: |
           node codex-rs/app-server/src/account_management/web_lifecycle_browser_tests.cjs
           node codex-rs/app-server/src/account_management/web_reset_operations_tests.cjs
-          node codex-rs/app-server/src/account_management/web_routing_browser_tests.cjs
 
       - name: Fork installer and release gate regressions
         if: steps.changes.outputs.rust_needed == 'true'

@@ -42,7 +42,7 @@ impl NativeAccountManager {
                         .collect()
                 }),
             }],
-            is_blocking: matches!(menu.kind, MenuKind::Synthetic(_)),
+            is_blocking: matches!(menu.kind, MenuKind::Synthetic),
             auto_resolution_ms: None,
         });
         let cancellation = menu.cancellation.child_token();

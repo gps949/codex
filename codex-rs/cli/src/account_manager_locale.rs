@@ -2,10 +2,6 @@
 
 #[path = "account_manager_locale_actions.rs"]
 mod actions;
-#[path = "account_manager_locale_decision.rs"]
-mod decision;
-#[path = "account_manager_locale_routing.rs"]
-mod routing;
 #[path = "account_manager_locale_settings.rs"]
 mod settings;
 
@@ -97,7 +93,7 @@ impl Locale {
     }
 
     pub(super) fn main_menu(self) -> &'static str {
-        self.text("[R] Refresh  [A] Add  [S] Settings  [P] API accounts  [O] Automatic subscriptions\n[M] Model selection  [D] Jev / Clef  [H] Host sign-in  [C] Cancel login  [number] Account actions\n[G] Language / 中文  [Q] Quit")
+        self.text("[R] Refresh  [A] Add  [S] Settings  [P] API accounts  [O] Automatic subscriptions\n[H] Host sign-in  [C] Cancel login  [number] Account actions\n[G] Language / 中文  [Q] Quit")
     }
 }
 
@@ -216,8 +212,8 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Login number (Enter returns)" => "登录任务编号（回车返回）",
         "Choose a listed login number" => "请选择列表中的登录任务编号",
         "Choose an account number or a listed action." => "请输入账号编号或菜单中的操作字母。",
-        "[R] Refresh  [A] Add  [S] Settings  [P] API accounts  [O] Automatic subscriptions\n[H] Host sign-in  [C] Cancel login  [number] Account actions  [G] Language / 中文  [Q] Quit" => {
-            "[R] 刷新额度  [A] 添加账号  [S] 设置  [P] API 账号  [O] 自动选择订阅\n[H] 主登录  [C] 取消登录  [编号] 账号操作  [G] 语言 / Language  [Q] 退出"
+        "[R] Refresh  [A] Add  [S] Settings  [P] API accounts  [O] Automatic subscriptions\n[H] Host sign-in  [C] Cancel login  [number] Account actions\n[G] Language / 中文  [Q] Quit" => {
+            "[R] 刷新  [A] 添加  [S] 设置  [P] API 账号  [O] 自动订阅账号\n[H] 主登录  [C] 取消登录  [序号] 账号操作\n[G] 语言 / English  [Q] 退出"
         }
         "Login {} · {}" => "登录任务 {} · {}",
         "Open: {}" => "打开：{}",
@@ -295,10 +291,7 @@ fn chinese(english: &str) -> Option<&'static str> {
             "重置结果待确认。请先刷新额度，再使用同一操作编号重试。"
         }
         _ => {
-            return actions::chinese(english)
-                .or_else(|| settings::chinese(english))
-                .or_else(|| decision::chinese(english))
-                .or_else(|| routing::chinese(english));
+            return actions::chinese(english).or_else(|| settings::chinese(english));
         }
     };
     Some(translated)

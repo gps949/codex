@@ -17,10 +17,6 @@ mod pages;
 mod quick;
 #[path = "native_account_view_quota.rs"]
 mod quota_details;
-#[path = "native_account_routing.rs"]
-mod routing;
-use routing::RoutingChange;
-use routing::RoutingPage;
 
 pub(crate) const PAGE_SIZE: usize = 4;
 const QUICK_PAGE_SIZE: usize = 2;
@@ -56,7 +52,6 @@ pub(crate) struct FrozenAccountInventory {
     settings: serde_json::Value,
     primary: Option<crate::account_management::PrimaryLoginView>,
     fallback: codex_login::ApiAccountFallback,
-    routing: Option<crate::account_management::ModelRoutingView>,
     reset_journals: Vec<crate::account_management::ResetJournalView>,
     reset_total: usize,
 }
@@ -115,7 +110,6 @@ pub(crate) enum MenuPage {
     },
     Browse(usize),
     Settings(usize),
-    Routing(RoutingPage),
     ResetReviews(usize),
     ResetRecord(usize),
     Primary,
@@ -154,9 +148,6 @@ pub(crate) enum MenuOperation {
     ApiFallback(usize),
     FallbackOff,
     Setting(usize),
-    Routing(RoutingChange),
-    RoutingRefreshModels,
-    ThreadModelAutomatic,
     ResetReview(usize),
     LoginCheck,
     LoginCancel,
@@ -298,7 +289,6 @@ impl FrozenAccountInventory {
             settings: inventory.settings,
             primary: inventory.primary_login,
             fallback: inventory.api_fallback,
-            routing: inventory.model_routing,
             reset_journals: inventory.reset_journals.into_iter().take(128).collect(),
             reset_total,
         }

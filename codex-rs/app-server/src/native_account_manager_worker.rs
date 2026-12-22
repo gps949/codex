@@ -275,12 +275,9 @@ impl NativeAccountManager {
         options: NativeMenuOptions,
     ) -> Result<(), String> {
         let context = match &menu.kind {
-            MenuKind::Synthetic(thread) => {
-                crate::account_management::AccountOperationContext::ThreadMenu {
-                    cancellation: menu.cancellation.clone(),
-                    thread: Arc::clone(thread),
-                }
-            }
+            MenuKind::Synthetic => crate::account_management::AccountOperationContext::NativeMenu(
+                menu.cancellation.clone(),
+            ),
             MenuKind::Attached(thread) => {
                 crate::account_management::AccountOperationContext::AttachedMenu {
                     cancellation: menu.cancellation.clone(),

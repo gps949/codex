@@ -92,8 +92,6 @@ pub(super) async fn setup() -> (
 fn empty_inventory() -> FrozenAccountInventory {
     FrozenAccountInventory::from_inventory(AccountManagerInventory {
         primary_login: None,
-        decision_advisor: None,
-        model_routing: None,
         reset_journals: vec![],
         host_now: 1_700_000_000,
         paused: false,
@@ -165,7 +163,6 @@ pub(super) async fn launch(
                     },
                 ),
                 inventory: empty_inventory(),
-                thread: Arc::clone(&thread),
             },
             manager,
             outgoing.clone(),

@@ -266,16 +266,6 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, Vec<CatalogModel>>;
 
-    /// Returns an exact catalog established for the current identity, excluding bundled seeds.
-    /// Implementations without authoritative discovery keep automatic model selection disabled.
-    /// This snapshot establishes catalog provenance, not a guarantee of current quota or access.
-    fn verified_model_catalog(
-        &self,
-        _http_client_factory: HttpClientFactory,
-    ) -> ModelsManagerFuture<'_, Option<ModelsResponse>> {
-        Box::pin(std::future::ready(None))
-    }
-
     /// Best-effort refresh when the in-memory catalog belongs to different credentials.
     /// Static catalogs need no refresh. Failures follow the catalog's fallback policy.
     fn refresh_after_auth_change(
@@ -556,33 +546,6 @@ impl StaticModelsManager {
 }
 
 impl ModelsManager for OpenAiModelsManager {
-    fn verified_model_catalog(
-        &self,
-        http_client_factory: HttpClientFactory,
-    ) -> ModelsManagerFuture<'_, Option<ModelsResponse>> {
-        Box::pin(async move {
-            self.raw_model_catalog(RefreshStrategy::Offline, http_client_factory)
-                .await;
-            let catalog = self.remote_models.read().await;
-            let identity = catalog.entry.identity.as_ref()?;
-            if !catalog.initialized
-                || self.endpoint_client.identity().as_ref() != Some(identity)
-                || self.api_key_discovery_disabled()
-            {
-                return None;
-            }
-            Some(ModelsResponse {
-                models: catalog
-                    .entry
-                    .models
-                    .iter()
-                    .filter(|model| catalog.provider_model_ids.contains(&model.slug))
-                    .cloned()
-                    .collect(),
-            })
-        })
-    }
-
     fn needs_initialization(&self) -> bool {
         if self.endpoint_client.auth_requires_resolution() {
             return true;
@@ -1227,17 +1190,6 @@ impl OpenAiModelsManager {
 }
 
 impl ModelsManager for StaticModelsManager {
-    fn verified_model_catalog(
-        &self,
-        _http_client_factory: HttpClientFactory,
-    ) -> ModelsManagerFuture<'_, Option<ModelsResponse>> {
-        Box::pin(async {
-            Some(ModelsResponse {
-                models: self.remote_models.clone(),
-            })
-        })
-    }
-
     fn needs_initialization(&self) -> bool {
         false
     }

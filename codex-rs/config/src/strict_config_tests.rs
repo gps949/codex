@@ -42,6 +42,20 @@ unknown_key = true"#;
 }
 
 #[test]
+fn retired_fork_tables_are_ignored() {
+    let contents = "[decision_advisor]\nmode = \"rank\"\n[model_routing]\nmode = \"automatic\"\n";
+    let value = toml::from_str::<TomlValue>(contents).expect("valid TOML");
+    assert_eq!(
+        config_error_from_ignored_toml_value_fields_for_source_name::<ConfigToml>(
+            "config.toml",
+            contents,
+            value,
+        ),
+        None
+    );
+}
+
+#[test]
 fn type_errors_take_precedence_over_ignored_fields() {
     let path = Path::new("/tmp/config.toml");
     let contents = r#"

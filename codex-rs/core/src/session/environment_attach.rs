@@ -65,7 +65,6 @@ impl EnvironmentAttach {
                 session,
                 submission_id,
                 session.thread_settings_snapshot().await,
-                thread_settings::SettingsPublication::ExistingThread,
             )
             .await;
         }

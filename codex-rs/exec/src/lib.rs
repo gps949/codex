@@ -673,7 +673,6 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
     let overrides = ConfigOverrides {
         use_search_mcp: None,
         model,
-        model_selection_intent: None,
         review_model: None,
         approval_policy: dangerously_bypass_approvals_and_sandbox.then_some(AskForApproval::Never),
         approvals_reviewer: None,
@@ -1461,9 +1460,6 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 ClientRequest::TurnStart {
                     request_id: request_ids.next(),
                     params: TurnStartParams {
-                        model_selection_intent: Some(
-                            codex_app_server_protocol::ModelSelectionIntent::FollowThread,
-                        ),
                         disabled_plugin_ids: None,
                         thread_id: primary_thread_id_for_span.clone(),
                         turn_trigger: Some("exec".to_string()),

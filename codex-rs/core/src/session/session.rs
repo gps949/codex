@@ -137,7 +137,6 @@ pub(crate) struct Session {
 
 #[derive(Clone)]
 pub(crate) struct SessionConfiguration {
-    pub(super) model_selection_intent: codex_protocol::protocol::ModelSelectionIntent,
     /// Runtime provider and its provider-specific execution policy.
     pub(super) provider: SharedModelProvider,
 
@@ -304,7 +303,6 @@ impl SessionConfiguration {
             .map(|config| config.permission_profile.clone())
             .unwrap_or_else(|| self.permission_profile_state.snapshot());
         ThreadConfigSnapshot {
-            model_selection_intent: Some(self.model_selection_intent),
             request_country: self.step_settings.request_country.clone(),
             model: self.step_settings.collaboration_mode.model().to_string(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
@@ -349,7 +347,6 @@ impl SessionConfiguration {
     ) -> ThreadSettingsSnapshot {
         let collaboration_mode = self.step_settings.mode_on_resume();
         ThreadSettingsSnapshot {
-            model_selection_intent: Some(self.model_selection_intent),
             spawn_environment_ids: self
                 .original_config_do_not_use
                 .spawn_environment_ids
@@ -389,7 +386,6 @@ impl SessionConfiguration {
         environment_selections: Vec<TurnEnvironmentSelection>,
     ) -> CodexThreadSettingsOverrides {
         CodexThreadSettingsOverrides {
-            model_selection_intent: Some(self.model_selection_intent),
             environments: Some(TurnEnvironmentRequests::new(
                 self.legacy_fallback_cwd.clone(),
                 environment_selections
@@ -560,14 +556,8 @@ impl SessionConfiguration {
         )?;
         // Apply step settings last: the proposed permissions and environment
         // selections must be complete before deriving their validation constraints.
-        let (step_update, intent) = super::model_selection::prepare_update(
-            self.model_selection_intent,
-            &self.step_settings,
-            updates,
-        );
-        next_configuration.model_selection_intent = intent;
         let mut next = self.step_settings.apply(
-            &step_update,
+            &updates.step_settings,
             &next_configuration.step_settings_constraints(next_environments),
         )?;
         // Ordinary turns can echo the current effort. Only a thread edit or a
@@ -633,7 +623,6 @@ pub(crate) struct SessionSettingsCommit {
 
 #[derive(Default, Clone)]
 pub(crate) struct SessionSettingsUpdate {
-    pub(crate) model_selection_intent: Option<codex_protocol::protocol::ModelSelectionIntent>,
     pub(crate) step_settings: StepSettingsUpdate,
     pub(crate) requested_approvals_reviewer: Option<ApprovalsReviewer>,
     /// Omission preserves the current data; an empty initializer clears it.

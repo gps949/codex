@@ -55,8 +55,6 @@ Configure that reverse proxy yourself and preserve its browser Host header. Use 
 
 The overview recommends a next action for the current pool: add your first account, finish a login, refresh exhausted subscriptions, resume a paused pool, or return from a billed API account. Each account also has a primary action suited to its current status. Advanced information stays in account details.
 
-The model selection panel keeps the service-sharing checkbox visible when Jev/Clef is selected. Model limits show the catalog role and current effective role separately; **Saved → Effective** lists settings overridden by higher-priority configuration. WebUI, terminal and mobile menus offer **Refresh model catalog**, which reads metadata without generating output.
-
 The browser defaults to English. Use `--lang zh-CN` for the opening language or the language selector for Simplified Chinese; your account labels, URLs, model names and IDs remain unchanged. The choice applies to this browser.
 
 ## Read the dashboard
@@ -122,12 +120,6 @@ Stored host credentials being available is a local status, not confirmation of a
 
 The browser offers **Prefer earlier resets** and **Reduce standby requests** with a preview of changed fields. The terminal uses named settings and **Balanced** / **Longer standby** presets; these enable small standby warmup requests and show the exact configuration before applying it. All presets preserve your reset-credit and paid-API permissions. Saving requires confirmation. Advanced settings remain available for individual tuning.
 
-## Select models for new tasks
-
-**Automatic model selection** is separate from account rotation and **Decision assistance**. Set Off, Preview or Automatic, choose main tasks/subagents, and adjust the 0–100 endurance/capability preference directly in the browser panel. Terminal **M**, phone **Model selection** and `codex account routing` provide equivalent policy controls. Local simulation sends no external request. Jev/Clef task classification requires its own task-sharing consent; tool ranking may remain off.
-
-Manual model choices take priority. Use `/model auto` in the conversation or **Use auto for this thread** in the phone menu to release its pin without changing global settings. [Model-selection guide](MODEL_ROUTING_DESIGN.md) explains candidates, thinking limits, privacy and the lack of measured savings.
-
 ## API accounts and paid fallback
 
 API accounts are separate from ChatGPT subscription scheduling. They do not receive subscription warmup or reset-credit operations. Add the provider's base URL, exact model, key, context window and image capability in **API accounts**. Keys use your configured credential storage; metadata and inventory contain no keys. Replace a key without deleting its profile. Saving does not make a generating compatibility request. Endpoint, model and key are the basic fields; context size and image input are advanced capabilities. Automatic and manual compaction follow the captured API model and credentials.
@@ -167,7 +159,3 @@ Common browser actions are available directly from account rows or the open deta
 ## Interrupted automatic resets
 
 If an old release left an interrupted automatic reset, the manager shows **Interrupted reset operations**. First refresh that account's quota and check its reset history. For an unbound legacy record, **Archive reviewed record** keeps a backup and abandons the old request; a later automatic reset may use another credit. Terminal users can choose **J** for the same review. This action neither restores quota nor spends a credit. Recognized owner-bound pending operations can also be archived after explicit independent review, including when the original account can no longer be accessed. The exact record is retained as a backup; archiving does not confirm redemption success or quota recovery. Unknown schemas remain blocked for manual inspection.
-
-## Decision assistance
-
-Select **Choose decision service** in the browser or press **D** in the terminal manager. Enter a provider and independent token; Cloudflare additionally needs its Account ID. Saving sends no request. **Test connection** uses only a built-in example; enabled assistance sends search text and candidate descriptions to the independent service and may incur separate charges. See [setup details](DECISION_MODELS.md#set-up-jev--clef-in-the-manager).

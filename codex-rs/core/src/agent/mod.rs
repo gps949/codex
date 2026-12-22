@@ -1,7 +1,6 @@
 pub(crate) mod agent_resolver;
 pub(crate) mod api;
 pub(crate) mod child_config;
-mod child_model_routing;
 pub(crate) mod control;
 pub(crate) mod helper_daybreak;
 mod history;

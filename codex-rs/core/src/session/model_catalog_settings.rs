@@ -20,13 +20,7 @@ pub(super) async fn apply(session: &Session) {
     else {
         return;
     };
-    thread_settings::emit_applied(
-        session,
-        super::new_submission_id(),
-        commit.snapshot,
-        thread_settings::SettingsPublication::ExistingThread,
-    )
-    .await;
+    thread_settings::emit_applied(session, super::new_submission_id(), commit.snapshot).await;
 }
 
 pub(super) fn normalize(settings: &mut Arc<StepSettings>, catalog: &[ModelInfo]) {

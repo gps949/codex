@@ -245,16 +245,6 @@ async fn safety_recourse_handles_a_policy_block() -> Result<()> {
         .await?;
         let selected_model = "gpt-5.1";
         app.chat_widget.set_model(selected_model);
-        server
-            .thread_settings_update(ThreadSettingsUpdateParams {
-                thread_id: source_id.to_string(),
-                model: Some(selected_model.to_string()),
-                model_selection_intent: Some(
-                    codex_app_server_protocol::ModelSelectionIntent::Explicit,
-                ),
-                ..Default::default()
-            })
-            .await?;
         submit_prompt(&mut app, "Blocked original prompt");
         app.submit_thread_op(&mut server, source_id, next_user_turn_event(&mut events))
             .await?;

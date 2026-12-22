@@ -8,7 +8,6 @@ use super::ContextualUserFragment;
 use super::GuardianRetainedInstructions;
 use super::InternalModelContextFragment;
 use super::RecommendedPluginsInstructions;
-use super::SkillSuggestions;
 use super::SubagentNotification;
 use super::TurnAborted;
 use super::UnsupportedMedia;
@@ -25,7 +24,6 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     AdditionalContextState::matches_user_text,
     AgentMessageBoardNotification::matches_text,
     codex_skills_extension::is_skill_prompt_fragment,
-    SkillSuggestions::matches_text,
     UserShellCommand::matches_text,
     TurnAborted::matches_text,
     SubagentNotification::matches_text,
@@ -33,7 +31,14 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     // compatibility for user-role recommendation messages in existing rollouts
     RecommendedPluginsInstructions::matches_text,
     is_legacy_warning,
+    is_legacy_skill_suggestion,
 ];
+
+// Earlier fork versions stored advisory skill names as user messages.
+fn is_legacy_skill_suggestion(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("<skill_suggestions>") && text.ends_with("</skill_suggestions>")
+}
 
 // Older rollouts stored these harness warnings as user messages.
 fn is_legacy_warning(text: &str) -> bool {

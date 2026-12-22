@@ -27,6 +27,9 @@ use std::io;
 use std::path::Path;
 use toml::Value as TomlValue;
 
+/// Tables of removed fork features. Existing configs keep loading, even in strict mode.
+const RETIRED_FORK_TABLES: [&str; 2] = ["decision_advisor", "model_routing"];
+
 pub fn config_error_from_ignored_toml_fields<T: DeserializeOwned + 'static>(
     path: impl AsRef<Path>,
     contents: &str,
@@ -125,6 +128,10 @@ pub(crate) fn ignored_toml_value_fields<T: DeserializeOwned>(
 ) -> Result<Vec<Vec<String>>, serde_path_to_error::Error<toml::de::Error>> {
     let mut ignored_paths = Vec::new();
     validate_toml_value::<T>(value, Some(&mut ignored_paths))?;
+    ignored_paths.retain(|path| {
+        path.first()
+            .is_none_or(|table| !RETIRED_FORK_TABLES.contains(&table.as_str()))
+    });
     Ok(ignored_paths)
 }
 
