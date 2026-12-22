@@ -849,16 +849,27 @@ pub(crate) async fn run_turn(
                 .extension_data
                 .get::<ApiExecutionTarget>()
                 .is_none()
-            && let Some(threshold) = turn_context
-                .config
-                .account_pool
-                .effective_mid_turn_switch_percent()
             && Box::pin(async {
-                if history_contains_opaque_compaction(sess.clone_history().await.annotated_items())
-                {
-                    return false;
-                }
-                if execution_auth.preemptive_rotation(threshold).is_none() {
+                let changed = if history_contains_opaque_compaction(
+                    sess.clone_history().await.annotated_items(),
+                ) {
+                    // Another conversation may have moved the shared account during this turn.
+                    return_to_opaque_history_owner(
+                        sess.as_ref(),
+                        &execution_auth_mode,
+                        execution_auth.as_ref(),
+                    )
+                    .await
+                } else {
+                    turn_context
+                        .config
+                        .account_pool
+                        .effective_mid_turn_switch_percent()
+                        .is_some_and(|threshold| {
+                            execution_auth.preemptive_rotation(threshold).is_some()
+                        })
+                };
+                if !changed {
                     return false;
                 }
                 execution_auth.compatibility_auth_manager().reload().await;
@@ -2654,18 +2665,6 @@ async fn run_sampling_request(
         // Surface UsageLimitExceeded (not UnsupportedOperation/BadRequest) so remote clients
         // keep the normal cooldown UX instead of a hard "unsupported operation" failure.
         let api_target = turn_context.extension_data.get::<ApiExecutionTarget>();
-        if api_target.is_none()
-            && execution_auth_mode.multi_account_enabled()
-            && return_to_opaque_history_owner(
-                sess.as_ref(),
-                execution_auth_mode,
-                execution_auth.as_ref(),
-            )
-            .await
-        {
-            // Another conversation moved the shared account while this turn was running.
-            execution_auth.compatibility_auth_manager().reload().await;
-        }
         let execution_binding = match if api_target.is_some() {
             Ok(ExecutionAuthBinding::Stock)
         } else {
