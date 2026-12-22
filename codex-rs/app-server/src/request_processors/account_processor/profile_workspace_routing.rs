@@ -144,20 +144,13 @@ impl WorkspaceRoutingResolver for ProfileRoutingOwner {
             let provider_url = request.provider_base_url.clone();
             let retained = request.session.clone();
             let routing = WorkspaceRoutingResolver::resolve(&scoped, request).await?;
-            let config = match retained {
-                Some(session) => {
-                    scoped
-                        .config_manager
-                        .load_retained_session_config(&session.config_layer_stack, &session.cwd)
-                        .await?
-                }
-                None => {
-                    scoped
-                        .config_manager
-                        .load_latest_config(/*fallback_cwd*/ None)
-                        .await?
-                }
-            };
+            let config = scoped
+                .config_manager
+                .load_workspace_routing_config(
+                    retained.as_deref(),
+                    codex_core::config::ProjectLayers::Refreshed,
+                )
+                .await?;
             let destination = routing
                 .as_ref()
                 .map_or(provider_url, |routing| routing.backend_origin.clone());

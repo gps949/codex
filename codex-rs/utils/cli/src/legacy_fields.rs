@@ -6,10 +6,10 @@
 pub(super) fn fields(path: &str) -> &'static str {
     match path {
         "" => concat!(
-            "agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
+            "account_pool agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
             apps apps_mcp_product_sku audio auto_review background_terminal_max_timeout browser_use
             chatgpt_base_url check_for_update_on_startup cli_auth_credentials_store cloud code_mode
-            compact_prompt computer_use daybreak default_permissions desktop developer_instructions
+            compact_prompt computer_use daybreak decision_advisor default_permissions desktop developer_instructions
             disable_paste_burst experimental_compact_prompt_file experimental_realtime_start_instructions
             experimental_realtime_webrtc_call_base_url experimental_realtime_ws_backend_prompt
             experimental_realtime_ws_base_url experimental_realtime_ws_model
@@ -23,7 +23,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             mcp_optional_startup_grace_ms mcp_servers memories model model_auto_compact_token_limit
             model_auto_compact_token_limit_scope model_catalog_json model_context_window model_instructions_file
             model_post_turn_compact_threshold_percent model_provider model_providers model_reasoning_effort
-            model_reasoning_summary model_verbosity notice notify openai_base_url orchestrator oss_provider otel
+            model_reasoning_summary model_routing model_verbosity notice notify openai_base_url orchestrator oss_provider otel
             permissions personality plan_mode_reasoning_effort plugins profile profiles
             project_doc_fallback_filenames project_doc_max_bytes project_root_markers projects realtime
             responses responses_api_metadata review_model rollout_trace sandbox_mode sandbox_workspace_write
@@ -31,6 +31,8 @@ pub(super) fn fields(path: &str) -> &'static str {
             suppress_unstable_features_warning thread_unload_delay_secs tool_output_token_limit tool_suggest
             tools tui web_search windows",
         ),
+        // Documented fork settings accepted per launch before upstream froze this list.
+        "account_pool" | "decision_advisor" | "model_routing" => "**",
         "agents" => "* default_subagent_model default_subagent_reasoning_effort enabled interrupt_message
             job_max_runtime_seconds max_concurrent_threads_per_session max_depth max_threads",
         "agents.*" => "config_file description nickname_candidates",
