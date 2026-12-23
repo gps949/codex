@@ -306,6 +306,11 @@ pub(crate) async fn try_reset_credit_rescue(
             ResetCreditOutcome::Unknown => return None,
         };
         if !applied {
+            // A backend credit mutation just completed, so invalidate any cached negative verdict
+            // before re-probing free recovery (otherwise the 30s probe cache short-circuits).
+            execution_auth
+                .recovery_probes
+                .invalidate_profile(&profile_id);
             // A concurrent refusal can correctly reject the old probe after the backend reset.
             // Confirm a newer free recovery without erasing that refusal or sending another POST.
             let coverage = tokio::select! {

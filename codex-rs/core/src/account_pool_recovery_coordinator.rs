@@ -191,6 +191,16 @@ impl RecoveryProbeCoordinator {
         })
     }
 
+    /// Drops any cached negative probe verdict for `profile_id` after an explicit backend reset
+    /// mutation so a follow-up recovery check actually queries the backend.
+    pub(crate) fn invalidate_profile(&self, profile_id: &AccountProfileId) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.records.remove(profile_id);
+    }
+
     /// Only fresh, owner-validated backend denials establish complete exhausted-pool coverage.
     pub(crate) fn covers(&self, keys: &[RecoveryProbeKey]) -> bool {
         !keys.is_empty() && keys.len() <= MAX_COVERAGE_PROFILES && self.checked(keys) == keys.len()

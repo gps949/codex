@@ -244,11 +244,27 @@ impl AccountRuntimeStateStore {
                 unlimited: credits.unlimited,
                 balance: credits.balance.clone(),
             });
+        const MIN_WEEKLY_WINDOW_MINUTES: i64 = 3 * 24 * 60;
+        let single_weekly_plan =
+            snapshot.secondary.is_none() && probe.live.rate_limits.secondary.is_none();
         let (primary, secondary) = if evidence.ordinary_usage_allowed == Some(true)
             && let Some(primary) = snapshot.primary.as_ref().and_then(parse_ordinary_window)
             && let Some(secondary) = snapshot.secondary.as_ref().and_then(parse_ordinary_window)
         {
             (Some(primary), Some(secondary))
+        } else if evidence.ordinary_usage_allowed == Some(true)
+            && single_weekly_plan
+            && let Some(primary) = snapshot
+                .primary
+                .as_ref()
+                .and_then(parse_ordinary_window)
+                .filter(|window| {
+                    window
+                        .window_minutes
+                        .is_some_and(|minutes| minutes >= MIN_WEEKLY_WINDOW_MINUTES)
+                })
+        {
+            (Some(primary), None)
         } else if overage_credits_allowed {
             let primary = match snapshot.primary.as_ref() {
                 Some(window) => match parse_overage_window(window) {
@@ -280,7 +296,13 @@ impl AccountRuntimeStateStore {
             spend_control_reached: snapshot.spend_control_reached,
         };
         let reset_at = probe.recovery_at;
-        self.commit_quota_probe(pool, probe, limits, reset_at)
+        self.commit_quota_probe(
+            pool,
+            probe,
+            limits,
+            reset_at,
+            std::time::Duration::from_millis(300),
+        )
     }
 
     /// Applies an authenticated reset-credit `Reset` response using the same captured barriers.
@@ -299,7 +321,15 @@ impl AccountRuntimeStateStore {
             observed_at: Some(probe.started_at),
             ..AccountRateLimits::default()
         };
-        self.commit_quota_probe(pool, probe, limits, reset_at)
+        // A backend reset credit was just consumed; tolerate brief cross-process lock overlap
+        // rather than discarding the confirmed reset on a single-shot try_lock contention.
+        self.commit_quota_probe(
+            pool,
+            probe,
+            limits,
+            reset_at,
+            std::time::Duration::from_millis(1500),
+        )
     }
 
     fn commit_quota_probe(
@@ -308,9 +338,17 @@ impl AccountRuntimeStateStore {
         probe: AccountQuotaProbe,
         limits: AccountRateLimits,
         reset_at: DateTime<Utc>,
+        lock_wait: std::time::Duration,
     ) -> Result<bool, AccountRuntimeStateError> {
-        let Some(_lock) = crate::account_file::try_lock(&self.codex_home)? else {
-            return Ok(false);
+        let lock_deadline = std::time::Instant::now() + lock_wait;
+        let _lock = loop {
+            if let Some(lock) = crate::account_file::try_lock(&self.codex_home)? {
+                break lock;
+            }
+            if std::time::Instant::now() >= lock_deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
         };
         if crate::AccountPoolRuntime::is_home_suspended(&self.codex_home) {
             return Ok(false);
@@ -320,10 +358,16 @@ impl AccountRuntimeStateStore {
         if std::fs::metadata(profiles.manifest_path())?.modified()? != probe.manifest_modified_at {
             return Ok(false);
         }
-        let Some(_credentials) =
-            crate::account_file::try_refresh_lock(&probe.live.profile.credential_home)?
-        else {
-            return Ok(false);
+        let _credentials = loop {
+            if let Some(lock) =
+                crate::account_file::try_refresh_lock(&probe.live.profile.credential_home)?
+            {
+                break lock;
+            }
+            if std::time::Instant::now() >= lock_deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
         };
         if !records.iter().any(|record| {
             record.profile == probe.live.profile

@@ -444,3 +444,68 @@ fn metadata_fixture_documents_history_wire_extension() {
         Some("account-a")
     );
 }
+
+#[test]
+fn foreign_non_reasoning_items_strip_top_level_encrypted_content() {
+    let history = vec![
+        envelope(
+            ResponseItem::Message {
+                encrypted_content: Some("enc-message".to_string()),
+                status: None,
+                id: Some(ResponseItemId::with_suffix("msg", "1")),
+                role: "assistant".to_string(),
+                content: vec![ContentItem::OutputText {
+                    text: "hello".to_string(),
+                    annotations: None,
+                    logprobs: None,
+                }],
+                phase: None,
+                internal_chat_message_metadata_passthrough: None,
+            },
+            Some("account-a"),
+            Some(1),
+        ),
+        envelope(
+            ResponseItem::FunctionCall {
+                id: Some(ResponseItemId::with_suffix("fc", "1")),
+                status: None,
+                name: "shell".to_string(),
+                namespace: None,
+                arguments: "{}".to_string(),
+                call_id: "call-1".to_string(),
+                encrypted_function_args: Some(vec!["enc-args".to_string()]),
+                encrypted_content: Some("enc-fc".to_string()),
+                internal_chat_message_metadata_passthrough: None,
+            },
+            Some("account-a"),
+            Some(1),
+        ),
+    ];
+
+    let transition = AccountHistoryTransition {
+        target_profile_id: Some("account-b".to_string()),
+        target_generation: 2,
+        legacy_unattributed_profile_id: None,
+    };
+    let (items, _) = transition
+        .prepare_for_request(history)
+        .expect("projection succeeds");
+
+    match &items[0] {
+        ResponseItem::Message {
+            encrypted_content, ..
+        } => assert_eq!(encrypted_content.as_deref(), None),
+        other => panic!("expected message, got {other:?}"),
+    }
+    match &items[1] {
+        ResponseItem::FunctionCall {
+            encrypted_function_args,
+            encrypted_content,
+            ..
+        } => {
+            assert_eq!(encrypted_function_args.as_deref(), None);
+            assert_eq!(encrypted_content.as_deref(), None);
+        }
+        other => panic!("expected function call, got {other:?}"),
+    }
+}

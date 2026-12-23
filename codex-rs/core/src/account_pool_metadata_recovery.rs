@@ -280,16 +280,30 @@ async fn probe_pass(
                             && observed.ordinary_usage_allowed.is_some()
                             && codex_snapshot
                                 .is_some_and(codex_login::snapshot_has_usable_overage_credits);
+                        const MIN_WEEKLY_WINDOW_MINUTES: i64 = 3 * 24 * 60;
+                        let single_weekly_plan = codex_snapshot
+                            .is_some_and(|snapshot| snapshot.secondary.is_none())
+                            && key.snapshot.rate_limits.secondary.is_none();
                         let ordinary_has_free_windows = observed.ordinary_usage_allowed
                             == Some(true)
                             && codex_snapshot.is_some_and(|snapshot| {
-                                snapshot.primary.as_ref().is_some_and(|window| {
-                                    window.used_percent.is_finite()
-                                        && (0.0..100.0).contains(&window.used_percent)
-                                }) && snapshot.secondary.as_ref().is_some_and(|window| {
-                                    window.used_percent.is_finite()
-                                        && (0.0..100.0).contains(&window.used_percent)
-                                })
+                                let primary_free =
+                                    snapshot.primary.as_ref().is_some_and(|window| {
+                                        window.used_percent.is_finite()
+                                            && (0.0..100.0).contains(&window.used_percent)
+                                    });
+                                let secondary_free =
+                                    snapshot.secondary.as_ref().is_some_and(|window| {
+                                        window.used_percent.is_finite()
+                                            && (0.0..100.0).contains(&window.used_percent)
+                                    });
+                                let weekly_only_free = single_weekly_plan
+                                    && snapshot.primary.as_ref().is_some_and(|window| {
+                                        window
+                                            .window_minutes
+                                            .is_some_and(|m| m >= MIN_WEEKLY_WINDOW_MINUTES)
+                                    });
+                                primary_free && (secondary_free || weekly_only_free)
                             });
                         if ordinary_has_free_windows
                             || (observed.ordinary_usage_allowed == Some(true)

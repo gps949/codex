@@ -88,6 +88,7 @@ pub use account_pool::merge_rate_limits_monotonic;
 pub use account_runtime::AccountPoolRuntime;
 pub use account_runtime::AccountPoolRuntimeError;
 pub use account_runtime::AccountPoolRuntimeProfileIssue;
+pub use account_runtime::AccountPoolRuntimeSettings;
 pub use account_runtime_state::AccountQuotaEvidence;
 pub use account_runtime_state::AccountQuotaProbe;
 pub use account_runtime_state::AccountRuntimeProfileState;

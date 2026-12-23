@@ -134,6 +134,7 @@ impl AccountPool {
         // Persistence happens before publication, inside both locks. A failed write leaves the
         // in-memory cooldown intact, and local refusals cannot race between these steps.
         persist()?;
+        let was_exhausted = matches!(account.availability, AccountAvailability::Exhausted { .. });
         account.availability = AccountAvailability::Available;
         account.backend_resets_at = None;
         account.preemptive_rotation_until = None;
@@ -143,6 +144,9 @@ impl AccountPool {
         account.rate_limits = limits;
         account.window_warmup = None;
         account.last_active_generation = None;
+        if was_exhausted {
+            state.pending_return_to_preferred = true;
+        }
         if state.active_profile.as_ref() == Some(&guard.profile.id) {
             state.generation = state.generation.wrapping_add(1);
             let generation = state.generation;
@@ -198,6 +202,7 @@ impl AccountPool {
         account.last_active_generation = is_active.then_some(generation);
         if matches!(account.availability, AccountAvailability::Exhausted { .. }) {
             account.availability = AccountAvailability::Available;
+            state.pending_return_to_preferred = true;
         }
         state.generation = generation;
         drop(state);

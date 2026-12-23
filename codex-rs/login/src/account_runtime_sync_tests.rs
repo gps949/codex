@@ -265,11 +265,7 @@ fn failed_immediate_save_keeps_local_failover_pending_for_the_next_sync() {
             .pool
             .mark_exhausted(&forced_lease, Some(fixture.reset))
             .unwrap();
-        let temporary_path = fixture.store.codex_home.join(format!(
-            ".{ACCOUNT_RUNTIME_STATE_FILE}.tmp-{}",
-            std::process::id()
-        ));
-        fs::create_dir(&temporary_path).unwrap();
+        fixture.store.set_fail_saves(true);
 
         match entry {
             SyncEntry::Blocking => assert!(fixture.store.synchronize(&fixture.pool).is_err()),
@@ -279,7 +275,7 @@ fn failed_immediate_save_keeps_local_failover_pending_for_the_next_sync() {
         }
 
         assert_eq!(fixture.store.load().unwrap(), expected);
-        fs::remove_dir(&temporary_path).unwrap();
+        fixture.store.set_fail_saves(false);
         entry.synchronize(&fixture.store, &fixture.pool);
 
         let saved = fixture.store.load().unwrap();

@@ -300,10 +300,16 @@ impl ExecutionAuth {
         let result = self
             .runtime
             .get_or_try_init(|| async {
-                match AccountPoolRuntime::try_install_from_config(
+                let settings = codex_login::AccountPoolRuntimeSettings {
+                    rotation_strategy: config.account_pool.effective_rotation_strategy(),
+                    return_to_preferred: config.account_pool.effective_return_to_preferred(),
+                    use_overage_credits: config.account_pool.effective_use_overage_credits(),
+                };
+                match AccountPoolRuntime::try_install_from_config_with_settings(
                     Arc::clone(&self.legacy_manager),
                     config,
                     /*include_existing_root_login*/ false,
+                    settings,
                 )
                 .await
                 {
@@ -578,11 +584,9 @@ impl ExecutionAuth {
         let Some(pool) = self.account_pool() else {
             return false;
         };
-        let Ok(before) = pool.lease() else {
-            return false;
-        };
+        let before = pool.active_profile_id();
         pool.lease_for_new_turn()
-            .is_ok_and(|after| after.profile().id != before.profile().id)
+            .is_ok_and(|after| before.as_ref() != Some(&after.profile().id))
     }
 
     /// Rotates away from the active account before it hits a hard usage limit.

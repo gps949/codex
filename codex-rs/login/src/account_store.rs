@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -349,22 +350,15 @@ impl AccountProfileStore {
         validate_manifest(manifest)?;
         fs::create_dir_all(&self.codex_home)?;
         let final_path = self.manifest_path();
-        let temporary_path = self.codex_home.join(format!(
-            ".{ACCOUNT_PROFILES_MANIFEST}.tmp-{}",
-            std::process::id()
-        ));
         let bytes = serde_json::to_vec_pretty(manifest)?;
-        fs::write(&temporary_path, bytes)?;
-
-        if let Err(error) = fs::rename(&temporary_path, &final_path) {
-            if cfg!(windows) && final_path.exists() {
-                fs::remove_file(&final_path)?;
-                fs::rename(&temporary_path, &final_path)?;
-            } else {
-                let _ = fs::remove_file(&temporary_path);
-                return Err(error.into());
-            }
-        }
+        let mut temporary = tempfile::Builder::new()
+            .prefix(&format!(".{ACCOUNT_PROFILES_MANIFEST}.tmp-"))
+            .tempfile_in(&self.codex_home)?;
+        temporary.write_all(&bytes)?;
+        temporary.as_file().sync_all()?;
+        temporary
+            .persist(&final_path)
+            .map_err(|error| error.error)?;
         Ok(())
     }
 }

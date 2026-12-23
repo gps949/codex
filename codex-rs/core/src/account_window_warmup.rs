@@ -114,7 +114,9 @@ pub(crate) fn spawn_window_warmup_task(
     tokio::spawn(async move {
         let initial_deadline = tokio::time::Instant::now() + INITIAL_WARMUP_SETTLE;
         let mut last_pass = None;
+        let mut pool_changes = pool.change_receiver();
         loop {
+            let _ = pool_changes.borrow_and_update();
             let config = config_rx.borrow_and_update().clone();
             let urgent_threshold = urgent_active_usage_percent(
                 config.account_pool.effective_preemptive_switch_percent(),
@@ -138,6 +140,12 @@ pub(crate) fn spawn_window_warmup_task(
                 _ = tokio::time::sleep_until(deadline) => {}
                 _ = requested.notified() => {}
                 changed = config_rx.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                changed = pool_changes.changed(), if !needs_urgent_pass => {
                     if changed.is_err() {
                         return;
                     }
@@ -332,14 +340,16 @@ async fn refresh_stale_standby_quotas(
         urgent_active_usage_percent(config.account_pool.effective_preemptive_switch_percent())
             .unwrap_or(80.0);
     let warmup_candidates = pool.window_warmup_candidates();
+    let max_refresh = 2usize;
     let candidates: Vec<AccountProfileId> = pool
         .stale_standby_quota_refresh_candidates(
             chrono::Duration::minutes(STANDBY_QUOTA_STALE_AFTER_MINUTES),
             urgent_threshold,
-            /*max_candidates*/ 2,
+            max_refresh.saturating_add(warmup_candidates.len()),
         )
         .into_iter()
         .filter(|id| !warmup_candidates.contains(id))
+        .take(max_refresh)
         .collect();
     if candidates.is_empty() {
         return;
@@ -402,6 +412,17 @@ async fn refresh_stale_standby_quotas(
         {
             continue;
         }
+        if observed
+            .account_id
+            .as_ref()
+            .is_some_and(|id| Some(id) != auth.get_account_id().as_ref())
+            || observed
+                .user_id
+                .as_ref()
+                .is_some_and(|id| Some(id) != auth.get_chatgpt_user_id().as_ref())
+        {
+            continue;
+        }
         if let Some(probe) = probe {
             let _ = store.reconcile_quota_probe(
                 pool,
@@ -418,7 +439,13 @@ async fn refresh_stale_standby_quotas(
         if let Some(snapshot) = observed
             .rate_limits
             .iter()
-            .find(|snapshot| snapshot.limit_id.as_deref().is_none_or(|id| id == "codex"))
+            .find(|snapshot| snapshot.limit_id.as_deref() == Some("codex"))
+            .or_else(|| {
+                observed
+                    .rate_limits
+                    .iter()
+                    .find(|snapshot| snapshot.limit_id.is_none())
+            })
         {
             let limits = AccountRateLimits {
                 observed_at: Some(observed_at),

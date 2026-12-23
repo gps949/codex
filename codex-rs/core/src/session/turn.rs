@@ -194,10 +194,29 @@ use uuid::Uuid;
 const POST_SAMPLING_TOKEN_ESTIMATE_TARGET: &str = "codex_core::post_sampling_token_estimate";
 
 /// Explicit MCP startup requirements retained across restarts within one user turn.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct McpStartupRequirements {
     required_servers: Vec<String>,
     required_plugins: HashSet<String>,
+}
+
+async fn recapture_step_context(
+    sess: &Arc<Session>,
+    turn_context: Arc<TurnContext>,
+    cancellation_token: &CancellationToken,
+) -> CodexResult<Arc<StepContext>> {
+    if let Some(requirements) = turn_context.extension_data.get::<McpStartupRequirements>() {
+        sess.capture_step_context_with_required_mcp_servers(
+            turn_context,
+            cancellation_token,
+            &requirements.required_servers,
+            &requirements.required_plugins,
+        )
+        .await
+    } else {
+        sess.capture_step_context(turn_context, cancellation_token)
+            .await
+    }
 }
 
 /// Keep the initial input recoverable while a startup step can block.
@@ -353,17 +372,39 @@ pub(crate) async fn run_turn(
                 &cancellation_token,
             )
             .await;
-            if execution_auth.active_lease().is_none()
+            let mut recovered_via_probe = execution_auth.active_lease().is_some();
+            let mut rescue_notice = None;
+            if !recovered_via_probe
                 && let Some(identity) = execution_auth.quota_rescue_identity()
-            {
-                crate::reset_credit_rescue::try_reset_credit_rescue(
+                && let Some(rescue) = crate::reset_credit_rescue::try_reset_credit_rescue(
                     execution_auth.as_ref(),
                     &identity,
                     turn_context.config.as_ref(),
                     &cancellation_token,
                 )
                 .or_cancel(&cancellation_token)
-                .await?;
+                .await?
+            {
+                recovered_via_probe = true;
+                rescue_notice = Some(crate::failover_turn::reset_credit_rescue_message(
+                    execution_auth.as_ref(),
+                    rescue.redeemed_profile_id.as_ref(),
+                    &rescue.profile_id,
+                    /*safe_to_continue*/ true,
+                ));
+            }
+            if recovered_via_probe {
+                execution_auth.compatibility_auth_manager().reload().await;
+                crate::failover_turn::sync_session_rate_limits_with_active_account(
+                    sess.as_ref(),
+                    &turn_context,
+                    execution_auth.as_ref(),
+                )
+                .await;
+                if let Some(message) = rescue_notice {
+                    sess.send_event(&turn_context, EventMsg::Warning(WarningEvent { message }))
+                        .await;
+                }
             }
             if execution_auth.active_lease().is_none()
                 && api_policy.fallback.is_some()
@@ -895,8 +936,18 @@ pub(crate) async fn run_turn(
 
         // Capture once so context, advertised tools, and tool calls share one request view.
         let mut step_context = match next_step_context.take() {
-            Some(step_context) if pending_input.is_empty() => step_context,
+            Some(step_context) if pending_input.is_empty() => {
+                turn_context.extension_data.insert(McpStartupRequirements {
+                    required_servers: required_servers.clone(),
+                    required_plugins: required_plugins.clone(),
+                });
+                step_context
+            }
             None if pending_input.is_empty() => {
+                turn_context.extension_data.insert(McpStartupRequirements {
+                    required_servers: required_servers.clone(),
+                    required_plugins: required_plugins.clone(),
+                });
                 sess.capture_step_context_with_required_mcp_servers(
                     Arc::clone(&turn_context),
                     &cancellation_token,
@@ -923,6 +974,10 @@ pub(crate) async fn run_turn(
                 required_servers.extend(pending_required_servers);
                 required_servers.sort_unstable();
                 required_servers.dedup();
+                turn_context.extension_data.insert(McpStartupRequirements {
+                    required_servers: required_servers.clone(),
+                    required_plugins: required_plugins.clone(),
+                });
                 sess.capture_step_context_with_required_mcp_servers(
                     Arc::clone(&turn_context),
                     &cancellation_token,
@@ -2686,6 +2741,33 @@ async fn run_sampling_request(
                     ));
                 if recovery == crate::account_pool_recovery::FinalRecoveryOutcome::Recovered {
                     recovery_budget.record_recovery();
+                    execution_auth.compatibility_auth_manager().reload().await;
+                    crate::failover_turn::sync_session_rate_limits_with_active_account(
+                        &sess,
+                        &turn_context,
+                        execution_auth.as_ref(),
+                    )
+                    .await;
+                    if let Some(message) =
+                        crate::failover_turn::overage_credits_notice(execution_auth.as_ref())
+                    {
+                        sess.send_event(&turn_context, EventMsg::Warning(WarningEvent { message }))
+                            .await;
+                    }
+                    sess.services
+                        .model_client
+                        .replace_session_for_execution_identity_change(client_session);
+                    turn_context
+                        .extension_data
+                        .remove::<codex_api::ResponseId>();
+                    retry_state = ResponsesStreamRetryState::default();
+                    sess.refresh_mcp_if_dirty().await;
+                    step_context = recapture_step_context(
+                        &sess,
+                        Arc::clone(&turn_context),
+                        &cancellation_token,
+                    )
+                    .await?;
                     continue;
                 }
                 if let crate::account_pool_recovery::FinalRecoveryOutcome::Incomplete {
@@ -2698,15 +2780,48 @@ async fn run_sampling_request(
                     })).await;
                 }
                 if let Some(identity) = execution_auth.quota_rescue_identity()
-                    && await_recovery!(crate::reset_credit_rescue::try_reset_credit_rescue(
-                        execution_auth.as_ref(),
-                        &identity,
-                        turn_context.config.as_ref(),
-                        &cancellation_token,
-                    ))
-                    .is_some()
+                    && let Some(rescue) =
+                        await_recovery!(crate::reset_credit_rescue::try_reset_credit_rescue(
+                            execution_auth.as_ref(),
+                            &identity,
+                            turn_context.config.as_ref(),
+                            &cancellation_token,
+                        ))
                 {
                     recovery_budget.record_recovery();
+                    execution_auth.compatibility_auth_manager().reload().await;
+                    crate::failover_turn::sync_session_rate_limits_with_active_account(
+                        &sess,
+                        &turn_context,
+                        execution_auth.as_ref(),
+                    )
+                    .await;
+                    sess.send_event(
+                        &turn_context,
+                        EventMsg::Warning(WarningEvent {
+                            message: crate::failover_turn::reset_credit_rescue_message(
+                                execution_auth.as_ref(),
+                                rescue.redeemed_profile_id.as_ref(),
+                                &rescue.profile_id,
+                                /*safe_to_continue*/ true,
+                            ),
+                        }),
+                    )
+                    .await;
+                    sess.services
+                        .model_client
+                        .replace_session_for_execution_identity_change(client_session);
+                    turn_context
+                        .extension_data
+                        .remove::<codex_api::ResponseId>();
+                    retry_state = ResponsesStreamRetryState::default();
+                    sess.refresh_mcp_if_dirty().await;
+                    step_context = recapture_step_context(
+                        &sess,
+                        Arc::clone(&turn_context),
+                        &cancellation_token,
+                    )
+                    .await?;
                     continue;
                 }
                 if let Some(target) = await_recovery!(fallback_after_pool_exhaustion(
@@ -2730,6 +2845,12 @@ async fn run_sampling_request(
                 if execution_auth.active_lease().is_some() {
                     recovery_budget.record_recovery();
                     execution_auth.compatibility_auth_manager().reload().await;
+                    crate::failover_turn::sync_session_rate_limits_with_active_account(
+                        &sess,
+                        &turn_context,
+                        execution_auth.as_ref(),
+                    )
+                    .await;
                     sess.services
                         .model_client
                         .replace_session_for_execution_identity_change(client_session);
@@ -2738,9 +2859,12 @@ async fn run_sampling_request(
                         .remove::<codex_api::ResponseId>();
                     retry_state = ResponsesStreamRetryState::default();
                     sess.refresh_mcp_if_dirty().await;
-                    step_context = sess
-                        .capture_step_context(Arc::clone(&turn_context), &cancellation_token)
-                        .await?;
+                    step_context = recapture_step_context(
+                        &sess,
+                        Arc::clone(&turn_context),
+                        &cancellation_token,
+                    )
+                    .await?;
                     continue;
                 }
                 sess.send_event(
@@ -3031,12 +3155,12 @@ async fn run_sampling_request(
                                 .remove::<codex_api::ResponseId>();
                             retry_state = ResponsesStreamRetryState::default();
                             sess.refresh_mcp_if_dirty().await;
-                            step_context = sess
-                                .capture_step_context(
-                                    Arc::clone(&turn_context),
-                                    &cancellation_token,
-                                )
-                                .await?;
+                            step_context = recapture_step_context(
+                                &sess,
+                                Arc::clone(&turn_context),
+                                &cancellation_token,
+                            )
+                            .await?;
                             turn_context.turn_timing_state.record_sampling_retry();
                             continue;
                         }
@@ -3129,12 +3253,13 @@ async fn run_sampling_request(
                                     .extension_data
                                     .remove::<codex_api::ResponseId>();
                                 retry_state = ResponsesStreamRetryState::default();
-                                step_context = sess
-                                    .capture_step_context(
-                                        Arc::clone(&turn_context),
-                                        &cancellation_token,
-                                    )
-                                    .await?;
+                                sess.refresh_mcp_if_dirty().await;
+                                step_context = recapture_step_context(
+                                    &sess,
+                                    Arc::clone(&turn_context),
+                                    &cancellation_token,
+                                )
+                                .await?;
                                 turn_context.turn_timing_state.record_sampling_retry();
                                 continue;
                             }
@@ -3194,12 +3319,12 @@ async fn run_sampling_request(
                                     .remove::<codex_api::ResponseId>();
                                 retry_state = ResponsesStreamRetryState::default();
                                 sess.refresh_mcp_if_dirty().await;
-                                step_context = sess
-                                    .capture_step_context(
-                                        Arc::clone(&turn_context),
-                                        &cancellation_token,
-                                    )
-                                    .await?;
+                                step_context = recapture_step_context(
+                                    &sess,
+                                    Arc::clone(&turn_context),
+                                    &cancellation_token,
+                                )
+                                .await?;
                                 turn_context.turn_timing_state.record_sampling_retry();
                                 continue;
                             }
@@ -3266,12 +3391,12 @@ async fn run_sampling_request(
                                         .remove::<codex_api::ResponseId>();
                                     retry_state = ResponsesStreamRetryState::default();
                                     sess.refresh_mcp_if_dirty().await;
-                                    step_context = sess
-                                        .capture_step_context(
-                                            Arc::clone(&turn_context),
-                                            &cancellation_token,
-                                        )
-                                        .await?;
+                                    step_context = recapture_step_context(
+                                        &sess,
+                                        Arc::clone(&turn_context),
+                                        &cancellation_token,
+                                    )
+                                    .await?;
                                     sess.send_event(
                                         &turn_context,
                                         EventMsg::Warning(WarningEvent {
@@ -3325,12 +3450,12 @@ async fn run_sampling_request(
                                     .remove::<codex_api::ResponseId>();
                                 retry_state = ResponsesStreamRetryState::default();
                                 sess.refresh_mcp_if_dirty().await;
-                                step_context = sess
-                                    .capture_step_context(
-                                        Arc::clone(&turn_context),
-                                        &cancellation_token,
-                                    )
-                                    .await?;
+                                step_context = recapture_step_context(
+                                    &sess,
+                                    Arc::clone(&turn_context),
+                                    &cancellation_token,
+                                )
+                                .await?;
                                 turn_context.turn_timing_state.record_sampling_retry();
                                 continue;
                             }

@@ -496,24 +496,7 @@ pub(super) fn profile_allows_generation(
     }
     let now = Utc::now();
     if account_primary_started(&snapshot.rate_limits)
-        || [
-            (
-                snapshot.rate_limits.primary.as_ref(),
-                snapshot.rate_limits.primary_observed_at(),
-            ),
-            (
-                snapshot.rate_limits.secondary.as_ref(),
-                snapshot.rate_limits.secondary_observed_at(),
-            ),
-        ]
-        .into_iter()
-        .any(|(window, observed_at)| {
-            window.is_some_and(|window| {
-                window.used_percent.is_finite()
-                    && window.used_percent >= 100.0
-                    && crate::quota_exhaustion::rate_limit_window_is_fresh(window, observed_at, now)
-            })
-        })
+        || snapshot.rate_limits.has_unreset_exhausted_window(&now)
     {
         return Ok(false);
     }

@@ -145,7 +145,7 @@ pub(super) fn standby_needs_window_warmup(account: &ManagedAccount, now: DateTim
                 .is_some_and(|minutes| minutes != FIVE_HOUR_WINDOW_MINUTES)
                 && window.resets_at.is_none_or(|reset| reset > now)
         }))
-        || super::has_fresh_exhausted_window(&account.rate_limits, &now)
+        || account.rate_limits.has_unreset_exhausted_window(&now)
     {
         return false;
     }

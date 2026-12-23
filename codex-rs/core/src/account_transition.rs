@@ -274,6 +274,17 @@ fn sanitize_foreign_item(
 ) -> Result<Option<ResponseItem>, AccountHistoryTransitionError> {
     clear_transport_affinity(&mut item, stats);
 
+    // Non-reasoning/non-compaction items can carry account-scoped `encrypted_content` (for example
+    // under output token replay) that a different ChatGPT account cannot decrypt.
+    if !matches!(
+        item,
+        ResponseItem::Reasoning { .. }
+            | ResponseItem::Compaction { .. }
+            | ResponseItem::ContextCompaction { .. }
+    ) {
+        item.clear_encrypted_content();
+    }
+
     match &mut item {
         ResponseItem::AgentMessage { content, .. } => {
             let before = content.len();
@@ -381,10 +392,8 @@ fn clear_transport_affinity(item: &mut ResponseItem, stats: &mut AccountHistoryT
 
     // `InternalChatMessageMetadataPassthrough` is a Responses-side contract. Keep durable history
     // untouched, but do not send metadata produced under another execution identity.
-    let before = serde_json::to_value(&*item).ok();
-    item.clear_internal_chat_message_metadata_passthrough();
-    let after = serde_json::to_value(&*item).ok();
-    if before != after {
+    if item.internal_chat_message_metadata_passthrough().is_some() {
+        item.clear_internal_chat_message_metadata_passthrough();
         stats.cleared_internal_metadata = stats.cleared_internal_metadata.saturating_add(1);
     }
 }

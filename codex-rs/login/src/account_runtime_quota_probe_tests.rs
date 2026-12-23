@@ -331,11 +331,7 @@ fn failed_recovery_persistence_does_not_publish_live_availability() {
     let fixture = Fixture::new();
     let probe = fixture.probe();
     let before = (fixture.pool.snapshots(), fixture.store.load().unwrap());
-    std::fs::create_dir(fixture.store.codex_home.join(format!(
-        ".account-runtime-state.json.tmp-{}",
-        std::process::id()
-    )))
-    .unwrap();
+    fixture.store.set_fail_saves(true);
     let snapshot = fixture.snapshot(fixture.reset);
     assert!(
         fixture

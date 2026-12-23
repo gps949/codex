@@ -36,6 +36,7 @@ impl AccountPool {
         let mut merged = remote.clone();
         let mut changed = false;
         let mut active_quota_reset = false;
+        let mut recovered_exhausted = false;
         let active_profile = state.active_profile.clone();
         if let Some(profiles) = profiles {
             let before = state.accounts.len();
@@ -302,11 +303,18 @@ impl AccountPool {
                     AccountAvailability::Available | AccountAvailability::Exhausted { .. }
                 )
             {
+                let was_exhausted =
+                    matches!(account.availability, AccountAvailability::Exhausted { .. });
                 account.availability = match result.exhausted_until.filter(|reset| *reset > now) {
                     Some(reset) => AccountAvailability::Exhausted {
                         resets_at: Some(reset),
                     },
-                    None => AccountAvailability::Available,
+                    None => {
+                        if was_exhausted {
+                            recovered_exhausted = true;
+                        }
+                        AccountAvailability::Available
+                    }
                 };
                 changed = true;
             }
@@ -319,6 +327,9 @@ impl AccountPool {
             } else {
                 merged.profiles.push(result);
             }
+        }
+        if recovered_exhausted {
+            state.pending_return_to_preferred = true;
         }
         if active_quota_reset {
             state.generation = state.generation.wrapping_add(1);

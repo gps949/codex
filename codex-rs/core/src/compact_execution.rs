@@ -105,9 +105,48 @@ impl LocalCompactionExecution {
                 sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
             }
         }
-        let binding = mode
-            .capture_binding()
-            .map_err(|_| pool_unavailable_error(execution_auth))?;
+        let binding = match mode.capture_binding() {
+            Ok(binding) => binding,
+            Err(_) if api_target.is_none() && mode.multi_account_enabled() => {
+                let cancellation = tokio_util::sync::CancellationToken::new();
+                crate::account_pool_recovery::probe_for_recovery(
+                    execution_auth,
+                    turn.config.as_ref(),
+                    &cancellation,
+                )
+                .await;
+                let mut rescue_notice = None;
+                if execution_auth.active_lease().is_none()
+                    && let Some(identity) = execution_auth.quota_rescue_identity()
+                    && let Some(rescue) = try_reset_credit_rescue(
+                        execution_auth,
+                        &identity,
+                        turn.config.as_ref(),
+                        &cancellation,
+                    )
+                    .await
+                {
+                    rescue_notice = Some(reset_credit_rescue_message(
+                        execution_auth,
+                        rescue.redeemed_profile_id.as_ref(),
+                        &rescue.profile_id,
+                        /*safe_to_continue*/ true,
+                    ));
+                }
+                let binding = mode
+                    .capture_binding()
+                    .map_err(|_| pool_unavailable_error(execution_auth))?;
+                execution_auth.compatibility_auth_manager().reload().await;
+                sync_session_rate_limits_with_active_account(session, turn, execution_auth).await;
+                if let Some(message) = rescue_notice {
+                    session
+                        .send_event(turn, EventMsg::Warning(WarningEvent { message }))
+                        .await;
+                }
+                binding
+            }
+            Err(_) => return Err(pool_unavailable_error(execution_auth)),
+        };
         let portable_policy = if api_target.is_some() {
             // API output is a portable checkpoint even when source history had no pool metadata.
             PortableCompactionPolicy::Portable

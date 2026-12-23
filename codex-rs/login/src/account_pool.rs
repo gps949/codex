@@ -481,6 +481,71 @@ impl AccountPool {
         self.lease_at(LeasePoint::TurnStart)
     }
 
+    /// Returns the currently active profile ID without triggering rotation or side effects.
+    pub fn active_profile_id(&self) -> Option<AccountProfileId> {
+        self.lock_state().active_profile.clone()
+    }
+
+    pub(crate) fn has_pending_quota_failure(&self) -> bool {
+        self.lock_state()
+            .accounts
+            .values()
+            .any(|account| account.quota_failure_pending)
+    }
+
+    /// Restores persisted per-profile cooldowns, quota observations, and warmup state on startup
+    /// without fabricating a new local quota refusal (`quota_failure_pending`).
+    pub(crate) fn restore_persisted_runtime_state(
+        &self,
+        runtime_state: &crate::AccountRuntimeState,
+    ) {
+        let mut state = self.lock_state();
+        let now = Utc::now();
+        for profile_state in &runtime_state.profiles {
+            let Some(account) = state.accounts.get_mut(&profile_state.profile_id) else {
+                continue;
+            };
+            account.quota_reset_at = profile_state.quota_reset_at;
+            account.quota_reset_observed_at = profile_state.quota_reset_observed_at;
+            account.quota_failure_at = profile_state.quota_failure_at;
+            account.quota_failure_pending = false;
+            let mut rate_limits = profile_state.rate_limits.clone();
+            if let Some(reset_at) = account.quota_reset_observed_at.or(account.quota_reset_at) {
+                rate_limits.discard_windows_before(reset_at);
+            }
+            account.rate_limits = rate_limits;
+            let mut window_warmup = profile_state.window_warmup.clone();
+            if let Some(observation) = window_warmup.as_mut() {
+                observation.infer_legacy_phase();
+            }
+            if window_warmup.as_ref().is_some_and(|observation| {
+                account
+                    .quota_reset_observed_at
+                    .or(account.quota_reset_at)
+                    .is_some_and(|reset| reset >= observation.attempted_at)
+            }) {
+                window_warmup = None;
+            }
+            account.window_warmup = window_warmup;
+            confirm_started_window_warmup(account);
+            if !account.profile.disabled {
+                if let Some(reset_at) = profile_state.exhausted_until.filter(|reset| *reset > now) {
+                    account.availability = AccountAvailability::Exhausted {
+                        resets_at: Some(reset_at),
+                    };
+                    account.backend_resets_at =
+                        profile_state.backend_resets_at.filter(|reset| *reset > now);
+                    account.preemptive_rotation_until = None;
+                } else {
+                    account.backend_resets_at = None;
+                    account.preemptive_rotation_until = profile_state
+                        .preemptive_rotation_until
+                        .filter(|reset| *reset > now);
+                }
+            }
+        }
+    }
+
     /// Moves a new turn to the account that owns its history. Returns whether the account changed.
     ///
     /// Manual selections and accounts without subscription quota are left alone.
@@ -491,6 +556,11 @@ impl AccountPool {
         let usable = !state.manual_selection
             && state.accounts.get(owner).is_some_and(|account| {
                 account.availability.is_eligible(&now)
+                    && !account_blocked_from_overage_credits(
+                        account,
+                        state.use_overage_credits,
+                        &now,
+                    )
                     && account_selection_tier(account, state.use_overage_credits, &now)
                         <= AccountSelectionTier::PreemptivelyParked
             });
@@ -556,8 +626,12 @@ impl AccountPool {
                 && !active_holds_expiring
                 && state.return_to_preferred
                 && (smart || state.pending_return_to_preferred);
+            let active_degraded = at_turn_start && active_tier > AccountSelectionTier::FreeHeadroom;
             let consider_preferred = !state.manual_selection
-                && (active_using_overage || preferred_return_due || (at_turn_start && smart));
+                && (active_using_overage
+                    || preferred_return_due
+                    || active_degraded
+                    || (at_turn_start && smart));
             let preferred = consider_preferred
                 .then(|| select_eligible_account(&state, &now))
                 .flatten()
@@ -4160,5 +4234,108 @@ mod tests {
                 .id,
             credits_seat.id
         );
+    }
+
+    #[tokio::test]
+    async fn fill_first_returns_to_preferred_after_confirmed_reset_and_leaves_parked_at_turn_start()
+    {
+        let pool = AccountPool::new();
+        pool.set_rotation_strategy(AccountPoolRotationStrategy::FillFirst);
+        pool.set_return_to_preferred(true);
+        let preferred = profile("preferred", 0);
+        let backup = profile("backup", 10);
+        for account in [&preferred, &backup] {
+            pool.register(
+                account.clone(),
+                test_auth_manager(&account.credential_home).await,
+            )
+            .expect("register");
+        }
+        let now = Utc::now();
+        let lease = pool.lease().expect("initial preferred");
+        assert_eq!(lease.profile().id, preferred.id);
+        pool.mark_exhausted(&lease, Some(now + Duration::hours(4)))
+            .expect("exhaust preferred");
+        assert_eq!(pool.lease().expect("backup active").profile().id, backup.id);
+
+        // Confirmed reset-credit / probe recovery on `preferred` must latch preferred return.
+        let reset_at = now + Duration::seconds(1);
+        pool.apply_quota_reset_with_cutoff(
+            &preferred.id,
+            reset_at,
+            reset_at,
+            QuotaResetOrigin::Confirmed,
+        )
+        .expect("apply quota reset");
+        assert_eq!(
+            pool.lease_for_new_turn()
+                .expect("return to preferred at next turn")
+                .profile()
+                .id,
+            preferred.id
+        );
+
+        // Non-Smart strategies must also leave a PreemptivelyParked fallback for FreeHeadroom
+        // at turn start even when return_to_preferred is false.
+        pool.set_return_to_preferred(false);
+        let pref_lease = pool.lease().expect("preferred");
+        pool.rotate_preemptively(&pref_lease, now + Duration::hours(2))
+            .expect("park preferred");
+        let backup_lease = pool.lease().expect("backup");
+        pool.mark_exhausted(&backup_lease, Some(now + Duration::milliseconds(50)))
+            .expect("exhaust backup so parked preferred becomes fallback");
+        assert_eq!(
+            pool.lease().expect("parked fallback").profile().id,
+            preferred.id
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert_eq!(
+            pool.lease_for_new_turn()
+                .expect("leave parked account for recovered free headroom")
+                .profile()
+                .id,
+            backup.id
+        );
+    }
+
+    #[tokio::test]
+    async fn select_history_owner_skips_overage_blocked_owner() {
+        let pool = AccountPool::new();
+        pool.set_use_overage_credits(false);
+        let owner = profile("owner", 0);
+        let backup = profile("backup", 10);
+        for account in [&owner, &backup] {
+            pool.register(
+                account.clone(),
+                test_auth_manager(&account.credential_home).await,
+            )
+            .expect("register");
+        }
+        let now = Utc::now();
+        pool.update_rate_limits(
+            &owner.id,
+            AccountRateLimits {
+                primary: Some(AccountRateLimitWindow {
+                    used_percent: 100.0,
+                    resets_at: Some(now + Duration::hours(2)),
+                    window_minutes: Some(300),
+                }),
+                observed_at: Some(now - Duration::hours(1)),
+                credits: Some(AccountCreditsSnapshot {
+                    has_credits: true,
+                    unlimited: false,
+                    balance: Some("10.00".into()),
+                }),
+                spend_control_reached: Some(false),
+                ..Default::default()
+            },
+        )
+        .expect("update owner limits");
+        assert_eq!(pool.lease().expect("backup active").profile().id, backup.id);
+        assert!(
+            !pool.select_history_owner(&owner.id),
+            "overage-blocked owner must not be selected and then immediately evicted"
+        );
+        assert_eq!(pool.active_profile_id(), Some(backup.id));
     }
 }

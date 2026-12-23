@@ -960,3 +960,159 @@ async fn clear_selection_if_active_unpins_disabled_profile_and_identity_lease_ro
     store.synchronize_pool(&pool, &mut previous).unwrap();
     assert_eq!(pool.identity_lease().unwrap().profile().id, second.id);
 }
+
+#[tokio::test]
+async fn restore_runtime_state_preserves_failure_timestamp_without_clobbering_concurrent_reset() {
+    let home = TempDir::new().unwrap();
+    let profiles = AccountProfileStore::new(home.path().to_path_buf());
+    let first = profiles
+        .allocate_profile(Some("First".to_string()), 0)
+        .unwrap();
+    profiles.complete_profile(&first.id).unwrap();
+    let second = profiles
+        .allocate_profile(Some("Second".to_string()), 10)
+        .unwrap();
+    profiles.complete_profile(&second.id).unwrap();
+
+    let failure_at = Utc::now() - chrono::Duration::minutes(5);
+    let exhausted_until = Utc::now() + chrono::Duration::hours(4);
+    let persisted = AccountRuntimeState {
+        active_profile_id: Some(second.id.clone()),
+        manual_selection: false,
+        selection_revision: 1,
+        profiles: vec![AccountRuntimeProfileState {
+            profile_id: first.id.clone(),
+            exhausted_until: Some(exhausted_until),
+            backend_resets_at: Some(exhausted_until),
+            reset_credit_excluded_until: None,
+            preemptive_rotation_until: None,
+            quota_reset_at: None,
+            quota_reset_observed_at: None,
+            quota_failure_at: Some(failure_at),
+            rate_limits: crate::AccountRateLimits::default(),
+            window_warmup: None,
+        }],
+    };
+    let store = crate::AccountRuntimeStateStore::new(home.path().to_path_buf());
+    store.save(&persisted).unwrap();
+
+    let manager = test_auth_manager(home.path()).await;
+    let pool = AccountPool::new();
+    pool.register(first.clone(), Arc::clone(&manager)).unwrap();
+    pool.register(second.clone(), manager).unwrap();
+    restore_runtime_state(&pool, &persisted).unwrap();
+    assert!(
+        !pool.has_pending_quota_failure(),
+        "restoring persisted cooldown must not fabricate a pending local refusal"
+    );
+
+    // Another process redeems a reset credit for `first` after `failure_at`.
+    let reset_at = Utc::now();
+    let mut after_reset = persisted.clone();
+    after_reset.profiles[0].exhausted_until = None;
+    after_reset.profiles[0].backend_resets_at = None;
+    after_reset.profiles[0].quota_reset_at = Some(reset_at);
+    after_reset.profiles[0].quota_reset_observed_at = Some(reset_at);
+    store.save(&after_reset).unwrap();
+
+    let mut previous = persisted;
+    store.synchronize_pool(&pool, &mut previous).unwrap();
+    let on_disk = store.load().unwrap();
+    let first_disk = on_disk
+        .profiles
+        .iter()
+        .find(|profile| profile.profile_id == first.id)
+        .unwrap();
+    assert_eq!(first_disk.exhausted_until, None);
+    assert_eq!(first_disk.quota_failure_at, Some(failure_at));
+    assert_eq!(first_disk.quota_reset_at, Some(reset_at));
+}
+
+#[tokio::test]
+async fn install_with_settings_applies_configured_strategy_on_cold_start() -> anyhow::Result<()> {
+    let home = TempDir::new()?;
+    let profiles = AccountProfileStore::new(home.path().to_path_buf());
+    let first = profiles.allocate_profile(Some("First".to_string()), 0)?;
+    save_auth(
+        &first.credential_home,
+        &chatgpt_auth("first-seat"),
+        AuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+    )?;
+    profiles.complete_profile(&first.id)?;
+    let second = profiles.allocate_profile(Some("Second".to_string()), 10)?;
+    save_auth(
+        &second.credential_home,
+        &chatgpt_auth("second-seat"),
+        AuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+    )?;
+    profiles.complete_profile(&second.id)?;
+
+    let now = Utc::now();
+    let store = crate::AccountRuntimeStateStore::new(home.path().to_path_buf());
+    store.save(&AccountRuntimeState {
+        active_profile_id: None,
+        manual_selection: false,
+        selection_revision: 0,
+        profiles: vec![
+            AccountRuntimeProfileState {
+                profile_id: first.id.clone(),
+                exhausted_until: None,
+                backend_resets_at: None,
+                reset_credit_excluded_until: None,
+                preemptive_rotation_until: None,
+                quota_reset_at: None,
+                quota_reset_observed_at: None,
+                quota_failure_at: None,
+                rate_limits: crate::AccountRateLimits {
+                    primary: Some(crate::AccountRateLimitWindow {
+                        used_percent: 85.0,
+                        resets_at: Some(now + chrono::Duration::hours(4)),
+                        window_minutes: Some(300),
+                    }),
+                    observed_at: Some(now),
+                    ..Default::default()
+                },
+                window_warmup: None,
+            },
+            AccountRuntimeProfileState {
+                profile_id: second.id.clone(),
+                exhausted_until: None,
+                backend_resets_at: None,
+                reset_credit_excluded_until: None,
+                preemptive_rotation_until: None,
+                quota_reset_at: None,
+                quota_reset_observed_at: None,
+                quota_failure_at: None,
+                rate_limits: crate::AccountRateLimits {
+                    primary: Some(crate::AccountRateLimitWindow {
+                        used_percent: 10.0,
+                        resets_at: Some(now + chrono::Duration::hours(4)),
+                        window_minutes: Some(300),
+                    }),
+                    observed_at: Some(now),
+                    ..Default::default()
+                },
+                window_warmup: None,
+            },
+        ],
+    })?;
+
+    let outer = AuthManager::from_auth_for_testing(
+        crate::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+    );
+    let runtime = AccountPoolRuntime::install_with_settings(
+        outer,
+        test_auth_config(home.path().to_path_buf()),
+        /*include_existing_root_login*/ false,
+        crate::AccountPoolRuntimeSettings {
+            rotation_strategy: codex_config::AccountPoolRotationStrategy::LeastUsed,
+            return_to_preferred: true,
+            use_overage_credits: true,
+        },
+    )
+    .await?;
+    assert_eq!(runtime.pool().lease()?.profile().id, second.id);
+    Ok(())
+}

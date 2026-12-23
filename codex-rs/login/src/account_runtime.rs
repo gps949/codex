@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
 use thiserror::Error;
 use tokio::task::JoinHandle;
 
@@ -54,6 +53,24 @@ pub struct AccountPoolRuntime {
 const AUTH_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
 const SUSPENDED_MARKER: &str = ".account-pool-suspended";
 
+/// Initial scheduler knobs applied before restoring persisted runtime state and selecting a seat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccountPoolRuntimeSettings {
+    pub rotation_strategy: codex_config::AccountPoolRotationStrategy,
+    pub return_to_preferred: bool,
+    pub use_overage_credits: bool,
+}
+
+impl Default for AccountPoolRuntimeSettings {
+    fn default() -> Self {
+        Self {
+            rotation_strategy: codex_config::AccountPoolRotationStrategy::FillFirst,
+            return_to_preferred: true,
+            use_overage_credits: true,
+        }
+    }
+}
+
 impl AccountPoolRuntime {
     /// Installs native account pooling only when the user has already configured the account
     /// profile manifest. Stock/single-account Codex therefore keeps its original auth behavior and
@@ -62,6 +79,23 @@ impl AccountPoolRuntime {
         outer_auth_manager: Arc<AuthManager>,
         config: &impl AuthManagerConfig,
         include_existing_root_login: bool,
+    ) -> Result<Option<Self>, AccountPoolRuntimeError> {
+        Self::try_install_from_config_with_settings(
+            outer_auth_manager,
+            config,
+            include_existing_root_login,
+            AccountPoolRuntimeSettings::default(),
+        )
+        .await
+    }
+
+    /// Like [`Self::try_install_from_config`], applying configured scheduler knobs before any
+    /// initial cold-start account lease is selected or persisted.
+    pub async fn try_install_from_config_with_settings(
+        outer_auth_manager: Arc<AuthManager>,
+        config: &impl AuthManagerConfig,
+        include_existing_root_login: bool,
+        settings: AccountPoolRuntimeSettings,
     ) -> Result<Option<Self>, AccountPoolRuntimeError> {
         let store = AccountProfileStore::new(config.codex_home());
         if !store.manifest_path().is_file() || Self::is_home_suspended(&config.codex_home()) {
@@ -79,9 +113,14 @@ impl AccountPoolRuntime {
             auth_route_config: config.auth_route_config(),
         };
 
-        Self::install(outer_auth_manager, auth_config, include_existing_root_login)
-            .await
-            .map(Some)
+        Self::install_with_settings(
+            outer_auth_manager,
+            auth_config,
+            include_existing_root_login,
+            settings,
+        )
+        .await
+        .map(Some)
     }
 
     /// Builds the account pool from the profile manifest and installs it into the existing root
@@ -94,6 +133,21 @@ impl AccountPoolRuntime {
         outer_auth_manager: Arc<AuthManager>,
         auth_config: AuthConfig,
         include_existing_root_login: bool,
+    ) -> Result<Self, AccountPoolRuntimeError> {
+        Self::install_with_settings(
+            outer_auth_manager,
+            auth_config,
+            include_existing_root_login,
+            AccountPoolRuntimeSettings::default(),
+        )
+        .await
+    }
+
+    pub async fn install_with_settings(
+        outer_auth_manager: Arc<AuthManager>,
+        auth_config: AuthConfig,
+        include_existing_root_login: bool,
+        settings: AccountPoolRuntimeSettings,
     ) -> Result<Self, AccountPoolRuntimeError> {
         if Self::is_home_suspended(&auth_config.codex_home) {
             return Err(AccountPoolRuntimeError::Suspended);
@@ -131,6 +185,9 @@ impl AccountPoolRuntime {
         }
 
         let pool = Arc::new(AccountPool::new());
+        pool.set_return_to_preferred(settings.return_to_preferred);
+        pool.set_rotation_strategy(settings.rotation_strategy);
+        pool.set_use_overage_credits(settings.use_overage_credits);
         let mut profile_issues = Vec::new();
         for profile in profiles {
             match materialize_profile(&pool, &auth_config, profile).await? {
@@ -429,32 +486,9 @@ fn restore_runtime_state(
         }
     }
 
-    // Recreate known future cooldowns before selecting the persisted active account. We use the
-    // normal lease/generation path so restored state obeys exactly the same invariants as live
-    // quota failures and does not require a second private mutation API on AccountPool.
-    for profile_state in &runtime_state.profiles {
-        let Some(reset_at) = profile_state.exhausted_until else {
-            continue;
-        };
-        if reset_at <= Utc::now() || !known_profiles.contains(&profile_state.profile_id) {
-            continue;
-        }
-        if let Ok(lease) = pool.restore_active_profile(&profile_state.profile_id, false) {
-            let recovery = match profile_state.backend_resets_at {
-                Some(backend_reset) => crate::AccountQuotaRecovery::BackendReset {
-                    resets_at: backend_reset,
-                    retry_at: reset_at,
-                },
-                None => crate::AccountQuotaRecovery::Reprobe { retry_at: reset_at },
-            };
-            let _ =
-                pool.mark_exhausted_for_recovery(&lease, recovery, /*rate_limits*/ None)?;
-        }
-    }
-
-    // Restore soft early-switch preferences after authoritative cooldowns. They retain usable
-    // quota and must remain distinct from exhaustion across restarts and processes.
-    pool.merge_runtime_state(runtime_state, &AccountRuntimeState::default(), None);
+    // Restore persisted cooldowns, rate limits, and warmup observations directly without
+    // fabricating a new local quota refusal (`quota_failure_pending = true`).
+    pool.restore_persisted_runtime_state(runtime_state);
 
     if let Some(active_profile_id) = runtime_state.active_profile_id.as_ref()
         && known_profiles.contains(active_profile_id)
@@ -465,10 +499,10 @@ fn restore_runtime_state(
         return Ok(());
     }
 
-    // Establish a deterministic fill-first active account if the saved account is unavailable.
-    // A pool whose every profile is cooling down is still a valid pool: it installs, reports
-    // the cooldowns, and recovers on its own once a reset passes. Only unexpected errors fail
-    // the install.
+    // Establish a deterministic active account using the configured strategy if the saved account
+    // is unavailable. A pool whose every profile is cooling down is still a valid pool: it
+    // installs, reports the cooldowns, and recovers on its own once a reset passes. Only
+    // unexpected errors fail the install.
     match pool.lease() {
         Ok(_) | Err(AccountPoolError::NoEligibleAccount) => Ok(()),
         Err(error) => Err(error),
@@ -478,6 +512,64 @@ fn restore_runtime_state(
 #[cfg(test)]
 #[path = "account_runtime_tests.rs"]
 mod tests;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileFingerprint {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+fn file_fingerprint(path: &std::path::Path) -> Option<FileFingerprint> {
+    let metadata = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        metadata.ino()
+    };
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some(FileFingerprint {
+        modified: metadata.modified().ok(),
+        len: metadata.len(),
+        inode,
+    })
+}
+
+fn runtime_files_fingerprint(
+    codex_home: &std::path::Path,
+) -> (Option<FileFingerprint>, Option<FileFingerprint>) {
+    let state_path = AccountRuntimeStateStore::new(codex_home.to_path_buf()).path();
+    let manifest_path = AccountProfileStore::new(codex_home.to_path_buf()).manifest_path();
+    (
+        file_fingerprint(&state_path),
+        file_fingerprint(&manifest_path),
+    )
+}
+
+async fn synchronize_pool_offloaded(
+    store: AccountRuntimeStateStore,
+    pool: Arc<AccountPool>,
+    mut runtime_state: AccountRuntimeState,
+) -> (
+    AccountRuntimeState,
+    Result<(), crate::AccountRuntimeStateError>,
+) {
+    match tokio::task::spawn_blocking(move || {
+        let result = store.synchronize_pool(&pool, &mut runtime_state);
+        (runtime_state, result)
+    })
+    .await
+    {
+        Ok(output) => output,
+        Err(error) => (
+            AccountRuntimeState::default(),
+            Err(crate::AccountRuntimeStateError::Io(std::io::Error::other(
+                error,
+            ))),
+        ),
+    }
+}
 
 #[expect(
     clippy::await_holding_invalid_type,
@@ -500,11 +592,19 @@ fn spawn_auth_sync_task(
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut credential_versions = std::collections::HashMap::new();
         let mut credential_retries = std::collections::HashMap::new();
+        let mut last_fingerprint = Some(runtime_files_fingerprint(&codex_home));
+        let mut idle_ticks: u32 = 0;
         loop {
-            tokio::select! {
-                result = changes.changed() => { if result.is_err() { break; } }
-                _ = poll.tick() => {}
-            }
+            let local_change = tokio::select! {
+                result = changes.changed() => {
+                    if result.is_err() {
+                        break;
+                    }
+                    true
+                }
+                _ = poll.tick() => false,
+            };
+            let mut resumed_from_suspend = false;
             {
                 let _guard = lifecycle_lock.lock().await;
                 let marker_present = AccountPoolRuntime::is_home_suspended(&codex_home);
@@ -518,9 +618,14 @@ fn spawn_auth_sync_task(
                     if auth_manager.has_external_auth() {
                         continue;
                     }
-                    if let Err(error) =
-                        runtime_state_store.synchronize_pool(&pool, &mut runtime_state)
-                    {
+                    let (updated_state, sync_result) = synchronize_pool_offloaded(
+                        runtime_state_store.clone(),
+                        Arc::clone(&pool),
+                        runtime_state,
+                    )
+                    .await;
+                    runtime_state = updated_state;
+                    if let Err(error) = sync_result {
                         tracing::warn!("failed to load selected account before resuming: {error}");
                         let _ = AccountPoolRuntime::suspend_home(&codex_home);
                         continue;
@@ -533,7 +638,10 @@ fn spawn_auth_sync_task(
                         ))))
                         .await
                     {
-                        Ok(()) => suspended.store(false, Ordering::Release),
+                        Ok(()) => {
+                            suspended.store(false, Ordering::Release);
+                            resumed_from_suspend = true;
+                        }
                         Err(error) => {
                             tracing::warn!("failed to resume account pooling: {error}");
                             let _ = AccountPoolRuntime::suspend_home(&codex_home);
@@ -547,8 +655,37 @@ fn spawn_auth_sync_task(
                     }
                 }
             }
-            if let Err(error) = runtime_state_store.synchronize_pool(&pool, &mut runtime_state) {
-                tracing::warn!("failed to persist account runtime state: {error}");
+            let check_home = codex_home.clone();
+            let current_fingerprint =
+                tokio::task::spawn_blocking(move || runtime_files_fingerprint(&check_home))
+                    .await
+                    .ok();
+            let files_changed = current_fingerprint != last_fingerprint;
+            idle_ticks = idle_ticks.saturating_add(1);
+            // Skip blocking file locks and JSON parsing on idle ticks when neither the local pool
+            // nor the on-disk runtime/manifest files changed (with a 5-second safety-net sync).
+            let should_sync = local_change
+                || resumed_from_suspend
+                || files_changed
+                || pool.has_pending_quota_failure()
+                || idle_ticks >= 20;
+            if should_sync {
+                let (updated_state, sync_result) = synchronize_pool_offloaded(
+                    runtime_state_store.clone(),
+                    Arc::clone(&pool),
+                    runtime_state,
+                )
+                .await;
+                runtime_state = updated_state;
+                if let Err(error) = sync_result {
+                    tracing::warn!("failed to persist account runtime state: {error}");
+                }
+                let refresh_home = codex_home.clone();
+                last_fingerprint =
+                    tokio::task::spawn_blocking(move || runtime_files_fingerprint(&refresh_home))
+                        .await
+                        .ok();
+                idle_ticks = 0;
             }
 
             let enabled: std::collections::HashMap<_, _> = pool
@@ -557,6 +694,21 @@ fn spawn_auth_sync_task(
                 .filter(|snapshot| !snapshot.profile.disabled)
                 .map(|snapshot| (snapshot.profile.id, snapshot.profile.credential_home))
                 .collect();
+            let version_homes: Vec<_> = enabled
+                .iter()
+                .map(|(id, home)| (id.clone(), home.clone()))
+                .collect();
+            let disk_versions: std::collections::HashMap<_, _> =
+                tokio::task::spawn_blocking(move || {
+                    version_homes
+                        .into_iter()
+                        .map(|(id, home)| {
+                            (id, crate::account_credentials::credential_version(&home))
+                        })
+                        .collect()
+                })
+                .await
+                .unwrap_or_default();
             let mut credentials_changed = false;
             for (profile_id, manager) in pool.auth_managers() {
                 let _guard = lifecycle_lock.lock().await;
@@ -565,10 +717,9 @@ fn spawn_auth_sync_task(
                 {
                     break;
                 }
-                let Some(home) = enabled.get(&profile_id) else {
+                let Some(version) = disk_versions.get(&profile_id).cloned() else {
                     continue;
                 };
-                let version = crate::account_credentials::credential_version(home);
                 if credential_versions.get(&profile_id) == Some(&version) {
                     continue;
                 }

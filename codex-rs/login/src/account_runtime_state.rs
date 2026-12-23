@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::PathBuf;
 
 use chrono::DateTime;
@@ -93,11 +94,23 @@ pub enum AccountSelectionMode {
 #[derive(Clone, Debug)]
 pub struct AccountRuntimeStateStore {
     codex_home: PathBuf,
+    #[cfg(test)]
+    fail_saves: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AccountRuntimeStateStore {
     pub fn new(codex_home: PathBuf) -> Self {
-        Self { codex_home }
+        Self {
+            codex_home,
+            #[cfg(test)]
+            fail_saves: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fail_saves(&self, fail: bool) {
+        self.fail_saves
+            .store(fail, std::sync::atomic::Ordering::Release);
     }
 
     pub fn path(&self) -> PathBuf {
@@ -105,7 +118,11 @@ impl AccountRuntimeStateStore {
     }
 
     pub fn load(&self) -> Result<AccountRuntimeState, AccountRuntimeStateError> {
-        if !self.path().exists() {
+        let has_pool = self.path().exists()
+            || crate::AccountProfileStore::new(self.codex_home.clone())
+                .manifest_path()
+                .exists();
+        if !has_pool {
             return Ok(AccountRuntimeState::default());
         }
         let _lock = crate::account_file::lock(&self.codex_home)?;
@@ -176,6 +193,12 @@ impl AccountRuntimeStateStore {
     }
 
     fn save_unlocked(&self, state: &AccountRuntimeState) -> Result<(), AccountRuntimeStateError> {
+        #[cfg(test)]
+        if self.fail_saves.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AccountRuntimeStateError::Io(io::Error::other(
+                "injected save failure for test",
+            )));
+        }
         fs::create_dir_all(&self.codex_home)?;
         let wire = AccountRuntimeStateWire {
             version: ACCOUNT_RUNTIME_STATE_VERSION,
@@ -186,20 +209,14 @@ impl AccountRuntimeStateStore {
         };
         let bytes = serde_json::to_vec_pretty(&wire)?;
         let final_path = self.path();
-        let temporary_path = self.codex_home.join(format!(
-            ".{ACCOUNT_RUNTIME_STATE_FILE}.tmp-{}",
-            std::process::id()
-        ));
-        fs::write(&temporary_path, bytes)?;
-        if let Err(error) = fs::rename(&temporary_path, &final_path) {
-            if cfg!(windows) && final_path.exists() {
-                fs::remove_file(&final_path)?;
-                fs::rename(&temporary_path, &final_path)?;
-            } else {
-                let _ = fs::remove_file(&temporary_path);
-                return Err(error.into());
-            }
-        }
+        let mut temporary = tempfile::Builder::new()
+            .prefix(&format!(".{ACCOUNT_RUNTIME_STATE_FILE}.tmp-"))
+            .tempfile_in(&self.codex_home)?;
+        temporary.write_all(&bytes)?;
+        temporary.as_file().sync_all()?;
+        temporary
+            .persist(&final_path)
+            .map_err(|error| error.error)?;
         Ok(())
     }
 
