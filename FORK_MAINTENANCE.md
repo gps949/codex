@@ -238,7 +238,7 @@ continues on that account. Failures fall back to the normal pool-exhausted
 error. Manual redemption (TUI `/status`, app UI,
 `account/rateLimitResetCredit/consume`) is unaffected.
 
-The Cargo and Bazel lockfiles were verified during the 0.175.0 synchronization.
+The Cargo and Bazel lockfiles were verified during the 0.179.0 synchronization.
 The fork release workflow now uses the pinned Bazel native Voice recipes; keep
 both lockfiles current when dependency edges change.
 
@@ -250,18 +250,18 @@ fallback, keep-alive, per-profile re-login and enable/disable, remote-control
 identity pinned to the selected primary login (pool rotation does not re-enroll), opt-in
 reset-credit automation, paid overage credits fallback (`use_overage_credits`), and the failover integration test.
 
-## 0.175.0 release compatibility
+## 0.179.0 release compatibility
 
-- The fork follows official `rust-v0.175.0` and its Rust 1.99.1 toolchain. Request-bound account identity, paid overage credits fallback, and portable compaction are retained through the upstream sampling and authentication refactors; stable account notifications include both the pool snapshot and the upstream routing-update reason.
+- The fork follows official `rust-v0.179.0` and its Rust 1.99.1 toolchain. Request-bound account identity, paid overage credits fallback, and portable compaction are retained through the upstream sampling and authentication refactors; stable account notifications include both the pool snapshot and the upstream routing-update reason.
 
 - Voice requires the complete canonical package, including its same-commit helper and native runtime. The release gate moves the assembled package and verifies CLI/helper discovery, runtime initialization and clean shutdown without opening audio devices or calling the backend. Physical microphone/speaker and account entitlement remain runtime requirements.
 - macOS packages use local ad-hoc signatures, not Apple notarization. The Voice runtime requires macOS 14 or newer. Linux packages target GNU libc and system OpenSSL 3.
 - The installer requires Python 3.9 or newer to validate canonical archive metadata and resource hashes. It keeps the package intact and activates the CLI only after validation. Older flat releases remain supported.
 - Native MAv2 now treats legacy numeric `fork_turns` values as full history. Use `none` for a fresh task and `all` for complete inheritance; a number no longer limits context to the last N turns.
 
-Canonical installer generations are kept under `CODEX_INSTALL_DIR/.codex-packages` so running processes and manual rollback retain their resources. By default `install.sh` retains the latest `CODEX_KEEP_GENERATIONS` (`2`) generations and prunes older inactive ones (`CODEX_KEEP_GENERATIONS=0` disables pruning).
+Canonical installer generations are kept under `CODEX_INSTALL_DIR/.codex-packages` so running processes and manual rollback retain their resources. By default `install.sh` keeps the active release plus `CODEX_KEEP_PREVIOUS_RELEASES` (`1`, minimum `1`) previous release(s) and any live-in-use generation, pruning older superseded ones.
 
 ## Fork CI & release performance architecture
 
 - **`fork-ci` fast paths and caching**: pure documentation/spelling commits (`*.md`, `.codespell*`) run `codespell` + `Prettier` and finish green in ~25s so `wait-for-fork-ci.sh` remains satisfied on exact `HEAD` SHAs without rebuilding Rust. Full runs use 3-way parallel compilation with `clang` + `lld`, bounded 2-thread `nextest` execution for subprocess-heavy daemon tests, `Swatinem/rust-cache` with `cache-all-crates: "true"` (compact debug-stripped non-incremental `rlib`/`rmeta`), cached + SHA256-verified `rusty_v8` archives, and `kind(lib)` / `binary(=all)` `nextest` target pruning.
-- **`fork-release` caching and two-stage ThinLTO safety**: `.github/actions/fork-voice` restores and saves both the Bazel repository cache and a dedicated Voice `--disk_cache` (shutting down the Bazel JVM afterward so ThinLTO reclaims ~2 GiB RAM), `.github/actions/setup-rusty-v8` caches prebuilt V8 archives while verifying trusted checksums every run, Linux builders keep `ubuntu-22.04` (`glibc 2.35` baseline) with `clang` + `lld`, and `Build codex` splits into a multi-core `release-libs` pass (`4` jobs on Linux/Windows, `3` on macOS) followed by a memory-bounded `release` ThinLTO binary link pass (`2` on Linux `lld`, `1` on macOS/Windows) over the exact same `-p` package set so shared features unify once without OOMing standard runners.
+- **`fork-release` caching and two-stage ThinLTO safety**: `.github/actions/fork-voice` restores and saves both the Bazel repository cache and a dedicated Voice `--disk_cache` (shutting down the Bazel JVM afterward so ThinLTO reclaims ~2 GiB RAM), `.github/actions/setup-rusty-v8` caches prebuilt V8 archives while verifying trusted checksums every run, Linux builders keep `ubuntu-22.04` (`glibc 2.35` baseline) with `clang` + `lld`, and `Build codex` splits into a multi-core `release-libs` pass (`2` jobs on Linux, `3` on macOS, `4` on Windows) followed by a memory-bounded `release` ThinLTO binary link pass (`1` job on all platforms) over the exact same `-p` package set so shared features unify once without OOMing standard runners.

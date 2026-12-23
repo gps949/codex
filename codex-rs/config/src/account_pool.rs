@@ -90,9 +90,9 @@ pub struct AccountPoolConfigToml {
     /// 360 minutes and is capped at 1440; cancellation remains immediate.
     pub max_reset_wait_minutes: Option<u64>,
     /// Start idle primary (5h) rate-limit windows on standby accounts with a tiny generating
-    /// request that never switches the active execution identity. This helps `fill_first` pools
-    /// keep backup clocks ticking so a later failover waits less than a full 5h. Defaults to
-    /// true when a multi-account pool is installed.
+    /// request that never switches the active execution identity. This helps `smart` and
+    /// `fill_first` pools keep backup clocks ticking so a later failover waits less than a full 5h.
+    /// Defaults to true when a multi-account pool is installed.
     pub window_warmup: Option<bool>,
     /// Minutes between identity-preserving window-warmup passes. Defaults to 5. Values below 5
     /// are clamped to 5.
