@@ -139,6 +139,7 @@ fn current_subscription_is_retained_before_the_inventory_cap() {
         reset_journals: vec![],
         host_now: NOW,
         paused: false,
+        manual_selection: false,
         active_profile_id: Some("profile-128".into()),
         accounts,
         settings: serde_json::json!({}),
@@ -164,6 +165,7 @@ fn fixture() -> FrozenAccountInventory {
             login_state: "signedIn".into(),
             disabled: false,
             detail: AccountDetail::Subscription {
+                priority: 0,
                 plan: "Business".into(),
                 email: Some("alpha@example.test".into()),
                 primary: Some(ManagedRateLimitWindow {
@@ -667,6 +669,7 @@ fn incomplete_quota_refresh_keeps_window_ages_separate_from_the_last_check_and_c
         primary_login: None,
         reset_journals: vec![],
         paused: false,
+        manual_selection: false,
         active_profile_id: None,
         accounts: vec![ManagedAccountView {
             profile_id: "quota-fixture".into(),

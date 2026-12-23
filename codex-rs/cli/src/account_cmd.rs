@@ -310,6 +310,15 @@ pub(crate) async fn run_account_use(
         eprintln!("Error selecting account: {error}");
         std::process::exit(1);
     }
+    if let Err(error) = codex_login::ApiAccountStore::new(
+        config.codex_home.to_path_buf(),
+        config.cli_auth_credentials_store_mode,
+        config.auth_keyring_backend_kind(),
+    )
+    .select(codex_login::ApiAccountSelection::Subscription)
+    {
+        eprintln!("Warning: could not reset manual API account selection: {error}");
+    }
     if let Err(error) = codex_login::AccountPoolRuntime::resume_home(&config.codex_home) {
         eprintln!("Selected account {profile_id}, but could not resume account pooling: {error}");
         std::process::exit(1);
@@ -377,6 +386,15 @@ pub(crate) async fn run_account_auto(cli_config_overrides: CliConfigOverrides, f
             None
         }
     };
+    if let Err(error) = codex_login::ApiAccountStore::new(
+        config.codex_home.to_path_buf(),
+        config.cli_auth_credentials_store_mode,
+        config.auth_keyring_backend_kind(),
+    )
+    .select(codex_login::ApiAccountSelection::Subscription)
+    {
+        eprintln!("Warning: could not reset manual API account selection: {error}");
+    }
     if let Err(error) = codex_login::ApiAccountStore::new(
         config.codex_home.to_path_buf(),
         config.cli_auth_credentials_store_mode,
@@ -591,9 +609,16 @@ pub(crate) async fn run_account_config_show(cli_config_overrides: CliConfigOverr
         "return_to_preferred={}",
         pool.effective_return_to_preferred()
     );
-    match pool.effective_preemptive_switch_percent() {
-        Some(percent) => println!("preemptive_switch_percent={percent:.0}"),
-        None => println!("preemptive_switch_percent=disabled"),
+    match (
+        pool.effective_preemptive_switch_percent(),
+        pool.effective_mid_turn_switch_percent(),
+    ) {
+        (Some(percent), Some(mid_turn)) if (mid_turn - percent).abs() > f64::EPSILON => {
+            println!("preemptive_switch_percent={percent:.0}");
+            println!("mid_turn_preemptive_switch_percent={mid_turn:.0}");
+        }
+        (Some(percent), _) => println!("preemptive_switch_percent={percent:.0}"),
+        (None, _) => println!("preemptive_switch_percent=disabled"),
     }
     println!(
         "auto_reset_credits={}",
@@ -689,22 +714,45 @@ pub(crate) async fn run_account_config_set_return_to_preferred(
 
 pub(crate) async fn run_account_config_set_preemptive_switch_percent(
     cli_config_overrides: CliConfigOverrides,
-    percent: f64,
+    raw_percent: String,
 ) -> ! {
     let config = load_config_or_exit(cli_config_overrides).await;
-    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
-        eprintln!("Expected a finite percentage from 0 to 100; use 0 to disable early rotation.");
-        std::process::exit(1);
-    }
+    let trimmed = raw_percent.trim();
+    let parsed = if trimmed.eq_ignore_ascii_case("default") || trimmed.eq_ignore_ascii_case("clear")
+    {
+        None
+    } else {
+        let Ok(percent) = trimmed.parse::<f64>() else {
+            eprintln!(
+                "Expected a finite percentage from 0 to 100, 0 to disable, or `default` to restore the default."
+            );
+            std::process::exit(1);
+        };
+        if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
+            eprintln!(
+                "Expected a finite percentage from 0 to 100, 0 to disable, or `default` to restore the default."
+            );
+            std::process::exit(1);
+        }
+        Some(percent)
+    };
     match patch_account_pool_config(&config.codex_home, |pool| {
-        pool.preemptive_switch_percent = Some(percent);
+        pool.preemptive_switch_percent = parsed;
     }) {
         Ok(pool) => {
-            match pool.effective_preemptive_switch_percent() {
-                Some(percent) => {
-                    eprintln!("Updated preemptive_switch_percent to {percent:.0} in config.toml.");
+            if parsed.is_none() {
+                eprintln!(
+                    "Restored default preemptive_switch_percent (95% between turns, 98% mid-turn) in config.toml."
+                );
+            } else {
+                match pool.effective_preemptive_switch_percent() {
+                    Some(percent) => {
+                        eprintln!(
+                            "Updated preemptive_switch_percent to {percent:.0} in config.toml."
+                        );
+                    }
+                    None => eprintln!("Disabled preemptive switching in config.toml."),
                 }
-                None => eprintln!("Disabled preemptive switching in config.toml."),
             }
             eprintln!(
                 "Running sessions adopt changes at their next refresh; command-line overrides take precedence."

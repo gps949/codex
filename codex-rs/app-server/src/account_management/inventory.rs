@@ -135,6 +135,9 @@ impl AccountManager {
                 message: "Reset records could not be inspected. Other account management remains available.".into(),
             }]),
             paused,
+            manual_selection: !paused
+                && state.manual_selection
+                && state.active_profile_id.is_some(),
             active_profile_id: (!paused)
                 .then_some(state.active_profile_id)
                 .flatten()

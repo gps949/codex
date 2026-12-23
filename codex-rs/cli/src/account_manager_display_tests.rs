@@ -52,6 +52,7 @@ fn inventory() -> AccountManagerInventory {
         primary_login: None,
         host_now: 1800000000,
         paused: false,
+        manual_selection: false,
         active_profile_id: Some("fixture-0".into()),
         accounts,
         settings: serde_json::Value::Null,

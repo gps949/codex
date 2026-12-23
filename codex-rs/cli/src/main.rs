@@ -814,10 +814,10 @@ enum AccountConfigSubcommand {
         enabled: bool,
     },
 
-    /// Set preemptive switch threshold (0–100). Pass `0` to disable.
+    /// Set preemptive switch threshold (0–100). Pass `0` to disable or `default` to restore the default (95% / 98% mid-turn).
     SetPreemptiveSwitchPercent {
-        /// Usage percentage that triggers preemptive rotation.
-        percent: f64,
+        /// Usage percentage that triggers preemptive rotation (`0` disables; `default` clears override).
+        percent: String,
     },
 
     /// Enable tiny standby requests that start quota windows earlier (default: true).

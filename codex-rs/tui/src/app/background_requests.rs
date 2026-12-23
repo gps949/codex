@@ -1367,55 +1367,110 @@ fn resolve_tui_pool_selector(
     accounts: &[codex_app_server_protocol::AccountPoolAccount],
     selector: &str,
 ) -> std::result::Result<String, String> {
-    let selector = selector.trim().strip_prefix('@').unwrap_or(selector.trim());
+    let trimmed = selector.trim();
+    let explicit_id = trimmed.starts_with('@');
+    let selector = trimmed.strip_prefix('@').unwrap_or(trimmed).trim();
+    if selector.is_empty() {
+        return Err(
+            "No account in the pool matched \"\". Run `/account` to inspect available accounts."
+                .to_string(),
+        );
+    }
     if let Some(exact_id) = accounts
         .iter()
         .find(|account| account.profile_id == selector)
     {
         return Ok(exact_id.profile_id.clone());
     }
-    let exact_label: Vec<_> = accounts
+    let ci_id: Vec<_> = accounts
         .iter()
-        .filter(|account| {
-            account
-                .label
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|label| label == selector)
-        })
+        .filter(|account| account.profile_id.eq_ignore_ascii_case(selector))
         .collect();
-    if exact_label.len() == 1 {
-        return Ok(exact_label[0].profile_id.clone());
+    if ci_id.len() == 1 {
+        return Ok(ci_id[0].profile_id.clone());
     }
-    if exact_label.len() > 1 {
-        let ids: Vec<_> = exact_label.iter().map(|a| a.profile_id.as_str()).collect();
-        return Err(format!(
-            "Account label {selector:?} matches multiple profiles ({}). Pass an exact profile ID.",
-            ids.join(", ")
-        ));
-    }
-    let ci_matches: Vec<_> = accounts
-        .iter()
-        .filter(|account| {
-            account
-                .label
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|label| label.eq_ignore_ascii_case(selector))
-                || account
+    if !explicit_id {
+        let exact_label: Vec<_> = accounts
+            .iter()
+            .filter(|account| {
+                account
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|label| label == selector)
+            })
+            .collect();
+        if exact_label.len() == 1 {
+            return Ok(exact_label[0].profile_id.clone());
+        }
+        if exact_label.len() > 1 {
+            let ids: Vec<_> = exact_label.iter().map(|a| a.profile_id.as_str()).collect();
+            return Err(format!(
+                "Account label {selector:?} matches multiple profiles ({}). Pass an exact profile ID.",
+                ids.join(", ")
+            ));
+        }
+        let exact_email: Vec<_> = accounts
+            .iter()
+            .filter(|account| {
+                account
                     .email
                     .as_deref()
                     .map(str::trim)
                     .is_some_and(|email| email.eq_ignore_ascii_case(selector))
+            })
+            .collect();
+        if exact_email.len() == 1 {
+            return Ok(exact_email[0].profile_id.clone());
+        }
+        if exact_email.len() > 1 {
+            let ids: Vec<_> = exact_email.iter().map(|a| a.profile_id.as_str()).collect();
+            return Err(format!(
+                "Account email {selector:?} matches multiple profiles ({}). Pass an exact profile ID.",
+                ids.join(", ")
+            ));
+        }
+        let ci_label: Vec<_> = accounts
+            .iter()
+            .filter(|account| {
+                account
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|label| label.eq_ignore_ascii_case(selector))
+            })
+            .collect();
+        if ci_label.len() == 1 {
+            return Ok(ci_label[0].profile_id.clone());
+        }
+        if ci_label.len() > 1 {
+            let ids: Vec<_> = ci_label.iter().map(|a| a.profile_id.as_str()).collect();
+            return Err(format!(
+                "Selector {selector:?} matches multiple profiles ({}). Pass an exact profile ID.",
+                ids.join(", ")
+            ));
+        }
+    }
+    let selector_lower = selector.to_ascii_lowercase();
+    let prefix_matches: Vec<_> = accounts
+        .iter()
+        .filter(|account| {
+            account
+                .profile_id
+                .to_ascii_lowercase()
+                .starts_with(&selector_lower)
         })
         .collect();
-    match ci_matches.len() {
-        1 => Ok(ci_matches[0].profile_id.clone()),
+    match prefix_matches.len() {
+        1 => Ok(prefix_matches[0].profile_id.clone()),
         0 => Err(format!(
             "No account in the pool matched {selector:?}. Run `/account` to inspect available accounts."
         )),
         _ => {
-            let ids: Vec<_> = ci_matches.iter().map(|a| a.profile_id.as_str()).collect();
+            let ids: Vec<_> = prefix_matches
+                .iter()
+                .map(|a| a.profile_id.as_str())
+                .collect();
             Err(format!(
                 "Selector {selector:?} matches multiple profiles ({}). Pass an exact profile ID.",
                 ids.join(", ")
@@ -2295,5 +2350,47 @@ mod tests {
         assert_eq!(params.tags, None);
         assert_eq!(params.include_logs, false);
         assert_eq!(params.extra_log_files, None);
+    }
+
+    #[test]
+    fn resolve_tui_pool_selector_supports_at_prefix_ci_id_and_exact_email_precedence() {
+        let make = |id: &str, label: Option<&str>, email: Option<&str>| {
+            codex_app_server_protocol::AccountPoolAccount {
+                profile_id: id.into(),
+                label: label.map(str::to_string),
+                priority: 0,
+                is_active: false,
+                availability: codex_app_server_protocol::AccountPoolAvailability::Available,
+                plan_type: None,
+                email: email.map(str::to_string),
+                rate_limits: codex_app_server_protocol::AccountPoolRateLimits::default(),
+                window_warmup: None,
+                backend_resets_at: None,
+            }
+        };
+        let accounts = vec![
+            make("acct-alpha-1234", Some("Work"), Some("alice@example.com")),
+            make(
+                "acct-beta-5678",
+                Some("alice@example.com"),
+                Some("bob@example.com"),
+            ),
+        ];
+
+        assert_eq!(
+            resolve_tui_pool_selector(&accounts, "@acct-alp").as_deref(),
+            Ok("acct-alpha-1234")
+        );
+        assert_eq!(
+            resolve_tui_pool_selector(&accounts, "ACCT-BETA-5678").as_deref(),
+            Ok("acct-beta-5678")
+        );
+        // Exact label wins over email; exact email matches uniquely when no exact label matches.
+        assert_eq!(
+            resolve_tui_pool_selector(&accounts, "bob@example.com").as_deref(),
+            Ok("acct-beta-5678")
+        );
+        // Ambiguous prefix returns an error.
+        assert!(resolve_tui_pool_selector(&accounts, "@acct-").is_err());
     }
 }

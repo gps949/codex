@@ -71,7 +71,10 @@ impl AccountRequestProcessor {
         }
         if command == MobileSlashCommand::Account
             && let Some(V2UserInput::Text { text, .. }) = params.input.first()
-            && let Some(reply) = self.try_mobile_capabilities_reply(&request_id, text)?
+            && let Some(reply) = match self.try_mobile_capabilities_reply(&request_id, text) {
+                Ok(reply) => reply,
+                Err(error) => Some(error.message),
+            }
         {
             return Ok(MobileSlashTurnResult::Completed(Box::new(
                 complete_mobile_slash_turn(&self.outgoing, &request_id, thread_id, &params, reply)
@@ -104,15 +107,18 @@ impl AccountRequestProcessor {
         if !verb.eq_ignore_ascii_case("capabilities") {
             return Ok(None);
         }
-        let language = NativeAccountLanguage::parse(words.next().unwrap_or_default())
-            .filter(|_| words.next().is_none())
-            .ok_or_else(|| {
-                invalid_request(localized!(
-                    self.saved_language(),
-                    "Usage: /account {verb} [en|zh-CN]",
-                    "用法：/account {verb} [en|zh-CN]"
-                ))
-            })?;
+        let language = match words.next() {
+            None => self.saved_language(),
+            Some(arg) => NativeAccountLanguage::parse(arg)
+                .filter(|_| words.next().is_none())
+                .ok_or_else(|| {
+                    invalid_request(localized!(
+                        self.saved_language(),
+                        "Usage: /account {verb} [en|zh-CN]",
+                        "用法：/account {verb} [en|zh-CN]"
+                    ))
+                })?,
+        };
         Ok(Some(
             self.native_account_manager
                 .describe(request_id.connection_id, language),
@@ -364,6 +370,47 @@ impl AccountRequestProcessor {
                     view::overview(&pool, strategy, language)
                 ))
             }
+            (_, "priority") => {
+                let Some((selector, raw_priority)) = value.rsplit_once(char::is_whitespace) else {
+                    return Err(invalid_request(language.text(
+                        "Usage: /account priority <label|@selector> <number>",
+                        "用法：/account priority <名称|@选择符> <优先级数字>",
+                    )));
+                };
+                let priority = raw_priority.trim().parse::<u32>().map_err(|_| {
+                    invalid_request(language.text(
+                        "Priority must be a non-negative integer (lower number = higher priority).",
+                        "优先级必须是非负整数（数字越小优先级越高）。",
+                    ))
+                })?;
+                let target = view::resolve(&pool, selector.trim(), language).map_err(invalid_request)?;
+                let target_id = target.profile_id.clone();
+                let display_name = view::label(target);
+                self.native_account_inventory
+                    .execute_with_context(
+                        crate::account_management::AccountManagerOperation::Update {
+                            profile_id: target_id,
+                            label: None,
+                            priority: Some(priority),
+                            disabled: None,
+                        },
+                        &crate::account_management::AccountOperationContext::Independent,
+                    )
+                    .await
+                    .map_err(|err| invalid_request(err.to_string()))?;
+                pool = self.get_account_pool_response().await?;
+                let strategy = self
+                    .load_latest_config()
+                    .await
+                    .account_pool
+                    .effective_rotation_strategy();
+                Ok(localized!(
+                    language,
+                    "Updated priority for {display_name} to {priority} (lower = preferred).\n\n{}",
+                    "已将 {display_name} 的优先级更新为 {priority}（数字越小越优先）。\n\n{}",
+                    view::overview(&pool, strategy, language)
+                ))
+            }
             (_, "use" | "auto" | "retry") => {
                 let profile_id = if verb == "auto" {
                     if !value.is_empty() { return Err(invalid_request(language.text("Usage: /account auto", "用法：/account auto"))); }
@@ -461,7 +508,7 @@ impl AccountRequestProcessor {
                 let name = view::strategy_name(strategy);
                 Ok(localized!(language, "Strategy: {name}\nUsed at the next automatic selection. Select now: /account auto", "策略：{name}\n下次自动选择时使用。立即选择：/account auto"))
             }
-            (_, "help") if value.is_empty() => Ok(language.text("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account auto — let the strategy select now\n/account strategy [smart|fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.", "/account [en|zh] — 快捷菜单\n/account manage [en|zh-CN] — 完整账号管理\n/account overview — 账号池概览与额度条\n/account refresh [all|<名称|@选择符>] — 刷新额度\n/account list [页码] — 账号与额度\n/account show <名称|@选择符> — 账号详情\n/account use <名称|@选择符> — 选用可用账号\n/account retry <名称|@选择符> — 清除本地冷却并重新探测\n/account enable|disable <名称|@选择符> — 启用或停用账号\n/account auto — 立即按策略选择\n/account strategy [smart|fill-first|earliest-reset|least-used] — 轮换策略\n/account settings — 当前设置与命令\n/account warmup [页码|now|on|off] — 预热状态或请求检查一次\n名称含空格时加引号；重名时用 @选择符。选用账号不会永久锁定。").into()),
+            (_, "help") if value.is_empty() => Ok(language.text("/account [en|zh] — interactive quick menu\n/account manage [en|zh-CN] — full native account manager\n/account overview — compact pool summary with quota bars\n/account refresh [all|<label|@selector>] — refresh backend quota\n/account list [page] — accounts and quota\n/account show <label|@selector> — details\n/account use <label|@selector> — select an available account\n/account retry <label|@selector> — clear local cooldown and probe again\n/account enable|disable <label|@selector> — toggle scheduling\n/account priority <label|@selector> <number> — set priority (lower = preferred)\n/account auto — let the strategy select now\n/account strategy [smart|fill-first|earliest-reset|least-used]\n/account settings — effective settings and controls\n/account warmup [page|now|on|off] — status or request one pass\nQuote names containing spaces. Use @selectors for duplicate names. Selection does not permanently pin an account.", "/account [en|zh] — 快捷菜单\n/account manage [en|zh-CN] — 完整账号管理\n/account overview — 账号池概览与额度条\n/account refresh [all|<名称|@选择符>] — 刷新额度\n/account list [页码] — 账号与额度\n/account show <名称|@选择符> — 账号详情\n/account use <名称|@选择符> — 选用可用账号\n/account retry <名称|@选择符> — 清除本地冷却并重新探测\n/account enable|disable <名称|@选择符> — 启用或停用账号\n/account priority <名称|@选择符> <数字> — 设置优先级（数字越小越优先）\n/account auto — 立即按策略选择\n/account strategy [smart|fill-first|earliest-reset|least-used] — 轮换策略\n/account settings — 当前设置与命令\n/account warmup [页码|now|on|off] — 预热状态或请求检查一次\n名称含空格时加引号；重名时用 @选择符。选用账号不会永久锁定。").into()),
             _ => Err(invalid_request(language.text("Unknown /account command. Use /account help.", "未知的 /account 命令。请用 /account help 查看。"))),
         }
     }

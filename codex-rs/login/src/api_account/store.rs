@@ -90,21 +90,18 @@ impl ApiAccountStore {
     }
 
     fn write(&self, state: &ApiAccountState) -> std::io::Result<()> {
+        use std::io::Write;
+
+        std::fs::create_dir_all(&self.home)?;
         let path = self.home.join("api-accounts.json");
-        let temporary = self
-            .home
-            .join(format!(".api-accounts-{}.tmp", uuid::Uuid::new_v4()));
         let bytes = serde_json::to_vec_pretty(state).map_err(std::io::Error::other)?;
-        std::fs::write(&temporary, bytes)?;
-        if let Err(error) = std::fs::rename(&temporary, &path) {
-            if cfg!(windows) && path.exists() {
-                std::fs::remove_file(&path)?;
-                std::fs::rename(&temporary, &path)?;
-            } else {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(error);
-            }
-        }
+        let mut temp = tempfile::Builder::new()
+            .prefix(".api-accounts-")
+            .suffix(".tmp")
+            .tempfile_in(&self.home)?;
+        temp.write_all(&bytes)?;
+        temp.as_file().sync_all()?;
+        temp.persist(&path).map_err(|error| error.error)?;
         Ok(())
     }
 
@@ -199,6 +196,12 @@ impl ApiAccountStore {
                     "API target or key changed since confirmation; reload before selecting",
                 ));
             }
+        }
+        if selection == ApiAccountSelection::Subscription
+            && state.selection == ApiAccountSelection::Subscription
+            && !self.home.join("api-accounts.json").exists()
+        {
+            return Ok(());
         }
         state.selection = selection;
         state.revision = state

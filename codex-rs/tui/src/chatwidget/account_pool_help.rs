@@ -44,6 +44,12 @@ pub(super) fn items(config: &AccountPoolConfigToml) -> Vec<SelectionItem> {
             config.effective_reset_credit_min_wait_minutes()
         ),
     };
+    let return_policy = if config.effective_return_to_preferred() {
+        "On. Return to a higher-priority (lower number) account at the next turn once its cooldown clears."
+            .to_string()
+    } else {
+        "Off. Stay on the active backup account until it exhausts or you switch.".to_string()
+    };
     let overage_policy = if config.effective_use_overage_credits() {
         "On. Use paid account credits (Extra Usage) only after all free subscription windows are exhausted, and return when free quota recovers."
             .to_string()
@@ -53,6 +59,7 @@ pub(super) fn items(config: &AccountPoolConfigToml) -> Vec<SelectionItem> {
     };
     [
         ("Reserve quota", switch_policy),
+        ("Return to preferred", return_policy),
         ("Wait and resume", wait_policy),
         ("Standby warmup", warmup_policy),
         ("Reset credits", credits_policy),

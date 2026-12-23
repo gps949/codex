@@ -51,6 +51,15 @@ pub(crate) fn patch_account_pool_config(
             });
         }
     }
+    if let Some(previous) = before.as_table() {
+        for key in previous.keys() {
+            if !updated.contains_key(key) {
+                edits.push(ConfigEdit::ClearPath {
+                    segments: vec!["account_pool".into(), key.clone()],
+                });
+            }
+        }
+    }
     // Preserve comments and unrelated settings, and use the existing atomic writer.
     ConfigEditsBuilder::new(codex_home)
         .with_edits(edits)

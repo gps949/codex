@@ -95,6 +95,7 @@ fn empty_inventory() -> FrozenAccountInventory {
         reset_journals: vec![],
         host_now: 1_700_000_000,
         paused: false,
+        manual_selection: false,
         active_profile_id: None,
         accounts: vec![],
         settings: json!({}),

@@ -63,8 +63,8 @@ impl AccountManager {
             .iter()
             .map(|record| record.profile.priority)
             .max()
-            .unwrap_or(0)
-            .saturating_add(10);
+            .map(|max| max.saturating_add(10))
+            .unwrap_or(0);
         let options = ServerOptions::new(
             self.config.codex_home.to_path_buf(),
             codex_login::CLIENT_ID.into(),

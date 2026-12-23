@@ -75,19 +75,45 @@ impl Locale {
             && let Some(summary) = message
                 .strip_prefix("Quota check: ")
                 .and_then(|text| text.strip_suffix(". Each account shows its own result."))
-            && let Some((updated, rest)) = summary.split_once(" updated, ")
-            && let Some((failed, rest)) = rest.split_once(" failed, ")
-            && let Some(checking) = rest.strip_suffix(" already checking")
-            && let (Ok(updated), Ok(failed), Ok(checking)) = (
-                updated.parse::<u64>(),
-                failed.parse::<u64>(),
-                checking.parse::<u64>(),
-            )
         {
-            return self.format(
-                "Quota check: {} updated, {} failed, {} already checking. Each account shows its own result.",
-                &[&updated.to_string(), &failed.to_string(), &checking.to_string()]
-            );
+            if let Some((updated, rest)) = summary.split_once(" updated, ")
+                && let Some((incomplete, rest)) = rest.split_once(" incomplete, ")
+                && let Some((denied, rest)) = rest.split_once(" backend denied, ")
+                && let Some((failed, rest)) = rest.split_once(" failed, ")
+                && let Some(checking) = rest.strip_suffix(" already checking")
+                && let (Ok(updated), Ok(incomplete), Ok(denied), Ok(failed), Ok(checking)) = (
+                    updated.parse::<u64>(),
+                    incomplete.parse::<u64>(),
+                    denied.parse::<u64>(),
+                    failed.parse::<u64>(),
+                    checking.parse::<u64>(),
+                )
+            {
+                return self.format(
+                    "Quota check: {} updated, {} incomplete, {} backend denied, {} failed, {} already checking. Each account shows its own result.",
+                    &[
+                        &updated.to_string(),
+                        &incomplete.to_string(),
+                        &denied.to_string(),
+                        &failed.to_string(),
+                        &checking.to_string(),
+                    ],
+                );
+            }
+            if let Some((updated, rest)) = summary.split_once(" updated, ")
+                && let Some((failed, rest)) = rest.split_once(" failed, ")
+                && let Some(checking) = rest.strip_suffix(" already checking")
+                && let (Ok(updated), Ok(failed), Ok(checking)) = (
+                    updated.parse::<u64>(),
+                    failed.parse::<u64>(),
+                    checking.parse::<u64>(),
+                )
+            {
+                return self.format(
+                    "Quota check: {} updated, {} failed, {} already checking. Each account shows its own result.",
+                    &[&updated.to_string(), &failed.to_string(), &checking.to_string()]
+                );
+            }
         }
         self.message(message).to_string()
     }
@@ -140,8 +166,9 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Signed out" => "已退出登录",
         "Host sign-in unavailable" => "主登录不可用",
         "Selected account unavailable" => "所选账号不可用",
-        "Host sign-in selected. Inference selection is unchanged. Remote Control may need reconnection or pairing for the new owner." => {
-            "已选择主登录，推理账号选择未更改。远程控制可能需要为新身份重新连接或配对。"
+        "Host sign-in selected. Running hosts apply this automatically and continue Remote if it was enabled. Devices may need pairing for the new owner."
+        | "Host sign-in selected. Inference selection is unchanged. Remote Control may need reconnection or pairing for the new owner." => {
+            "已选择主登录；运行中的主机会自动应用并继续已启用的远程控制。设备可能需要为新身份重新配对。"
         }
         "Host sign-in now uses root login. Inference selection is unchanged." => {
             "主登录已改为根目录登录，推理账号选择未更改。"
@@ -238,6 +265,12 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Account details saved. Running clients synchronize the change." => {
             "账号信息已保存，运行中的客户端会同步更改。"
         }
+        "Account removed from the pool. Credentials were retained." => {
+            "账号已从池中移除；本地凭据已保留。"
+        }
+        "Account removed from the pool and local credentials deleted. Server token revocation was attempted." => {
+            "账号已从池中移除并删除本地凭据；已尝试撤销服务端授权。"
+        }
         "Account removed from this pool. Server revocation was attempted when local credentials were removed." => {
             "账号已从池中移除。移除本地凭据时会尝试撤销服务端授权。"
         }
@@ -251,10 +284,32 @@ fn chinese(english: &str) -> Option<&'static str> {
         }
         "Backend recovery confirmed" => "已确认服务端额度恢复",
         "Quota updated" => "额度已更新",
+        "Quota check: {} updated, {} incomplete, {} backend denied, {} failed, {} already checking. Each account shows its own result." => {
+            "额度检查：{} 个已更新，{} 个不完整，{} 个后端拒绝，{} 个失败，{} 个正在检查。每个账号显示各自的结果。"
+        }
         "Quota check: {} updated, {} failed, {} already checking. Each account shows its own result." => {
             "额度检查：{} 个已更新，{} 个失败，{} 个正在检查。每个账号显示各自的结果。"
         }
-        "Quota check timed out; cached values were retained" => "额度检查超时，已保留缓存信息",
+        "Quota check timed out; cached values were retained. Refresh to retry."
+        | "Quota check timed out; cached values were retained" => {
+            "额度检查超时，已保留缓存信息；请刷新重试。"
+        }
+        "Backend denies ordinary usage; paid overage credits are available if `account_pool.use_overage_credits` is enabled." => {
+            "后端拒绝普通使用；启用 `account_pool.use_overage_credits` 后可使用付费余额。"
+        }
+        "Backend denies ordinary usage; cached percentages do not grant permission. Wait for reset or inspect available reset credits." => {
+            "后端拒绝普通使用；缓存百分比不代表可用。请等待重置或查看可用重置券。"
+        }
+        "Backend reports a quota or workspace restriction. Inspect account access or reset credits before retrying." => {
+            "后端报告额度或工作区限制，请检查访问权限或重置券后再试。"
+        }
+        "Both quota windows updated; local recovery remains unconfirmed. Refresh again, or retry after an external reset." => {
+            "两个额度窗口均已更新，但本地恢复仍未确认。请再次刷新，或在外部重置后重试。"
+        }
+        "Original reset operation already completed. Refresh quota for its current status." => {
+            "原重置操作已完成，请刷新额度查看最新状态。"
+        }
+        "stale" => "过期",
         "Quota check interrupted; refresh to try again" => "额度检查已中断，请刷新重试",
         "Enable this account before selecting it" => "请先启用账号再选择",
         "Complete account login first" | "Account login is incomplete" | "Account needs login" => {

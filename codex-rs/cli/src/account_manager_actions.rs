@@ -57,14 +57,16 @@ pub(super) async fn account_actions(
     println!("{}", locale.text(
         "Quota percentages show used allowance. Refresh checks the backend without starting a task or spending a credit."
     ));
-    for (label, window, observed) in [
+    for (label, is_primary, window, observed) in [
         (
             "Short window",
+            true,
             account.rate_limits.primary.as_ref(),
             account.rate_limits.primary_observed_at,
         ),
         (
             "Long window",
+            false,
             account.rate_limits.secondary.as_ref(),
             account.rate_limits.secondary_observed_at,
         ),
@@ -92,12 +94,24 @@ pub(super) async fn account_actions(
                     ]
                 )
             );
-            if window.used_percent == 0.0 {
+            if is_primary && window.used_percent == 0.0 {
                 println!("  {}", locale.text("Window start unconfirmed. A reset timestamp alone does not prove warmup completed."));
             }
             if let Some(at) = window.resets_at {
                 let remaining = at.saturating_sub(chrono::Utc::now().timestamp());
-                if remaining > 0 {
+                if remaining >= 86_400 {
+                    println!(
+                        "  {}",
+                        locale.format(
+                            "Reported reset in {}d {}h {}m",
+                            &[
+                                &(remaining / 86_400).to_string(),
+                                &((remaining % 86_400) / 3600).to_string(),
+                                &((remaining % 3600) / 60).to_string()
+                            ]
+                        )
+                    );
+                } else if remaining > 0 {
                     println!(
                         "  {}",
                         locale.format(
@@ -138,6 +152,30 @@ pub(super) async fn account_actions(
                 "{}",
                 locale.format("{}: Not checked. R refreshes quota.", &[locale.text(label)])
             );
+        }
+    }
+    if account.rate_limits.spend_control_reached == Some(true) {
+        println!(
+            "{}",
+            locale.format("Paid credits: {}", &[locale.text("Spend limit reached")])
+        );
+    } else if let Some(credits) = &account.rate_limits.credits {
+        if credits.unlimited {
+            println!(
+                "{}",
+                locale.format("Paid credits: {}", &[locale.text("Unlimited")])
+            );
+        } else if credits.has_credits {
+            let balance = credits
+                .balance
+                .as_deref()
+                .map(str::trim)
+                .filter(|balance| !balance.is_empty());
+            let summary = match balance {
+                Some(balance) => locale.format("{} available", &[&clean(balance)]),
+                None => locale.text("Available").into(),
+            };
+            println!("{}", locale.format("Paid credits: {}", &[&summary]));
         }
     }
     if let Some(refresh) = &account.refresh {

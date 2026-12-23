@@ -374,8 +374,8 @@ fn elapsed_and_unknown_resets_have_compact_output() {
         vec![
             " 60%".magenta(),
             " weekly left".dim(),
-            ", reset ".dim(),
-            "now".magenta(),
+            ", ".dim(),
+            "reset passed".magenta(),
         ]
     );
     assert_eq!(

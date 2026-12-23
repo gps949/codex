@@ -461,3 +461,139 @@ fn account_auto_clears_manual_pin_resumes_pool_and_supports_least_used() {
         assert!(!refresh.status.success());
     }
 }
+
+#[test]
+fn account_use_clears_manual_api_selection_and_list_hides_active_marker_while_manual_api_is_active()
+{
+    let home = TempDir::new().unwrap();
+    write_sample_profiles(&home).unwrap();
+    std::fs::write(
+        home.path().join("account-runtime-state.json"),
+        json!({
+            "version": 1,
+            "active_profile_id": "first",
+            "manual_selection": false,
+            "selection_revision": 1,
+            "profiles": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let api_store = codex_login::ApiAccountStore::new(
+        home.path().to_path_buf(),
+        codex_config::types::AuthCredentialsStoreMode::File,
+        codex_login::AuthKeyringBackendKind::default(),
+    );
+    let api = api_store
+        .add(
+            codex_login::ApiAccount {
+                id: String::new(),
+                label: "Paid OpenAI".into(),
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-5.4".into(),
+                disabled: false,
+                context_window: 128_000,
+                images: false,
+            },
+            "sk-test-key",
+        )
+        .unwrap();
+    api_store
+        .select(codex_login::ApiAccountSelection::Manual { profile_id: api.id })
+        .unwrap();
+
+    // While manual API is selected, `account list --json` must not mark any subscription active
+    // and must emit a warning.
+    let list = Command::new(cargo_bin("codex").unwrap())
+        .env("CODEX_HOME", home.path())
+        .args(["account", "list", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let inventory: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert!(
+        inventory["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["active"] == json!(false)),
+        "subscription rows must not be marked active while manual API is selected: {inventory}"
+    );
+    assert!(
+        inventory["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().is_some_and(|w| w.contains("Paid OpenAI"))),
+        "expected manual API warning in inventory: {inventory}"
+    );
+
+    // `codex account use first` must clear manual API selection back to Subscription.
+    let use_cmd = Command::new(cargo_bin("codex").unwrap())
+        .env("CODEX_HOME", home.path())
+        .args(["account", "use", "first"])
+        .output()
+        .unwrap();
+    assert!(
+        use_cmd.status.success(),
+        "{}",
+        String::from_utf8_lossy(&use_cmd.stderr)
+    );
+    assert_eq!(
+        api_store.load().unwrap().selection,
+        codex_login::ApiAccountSelection::Subscription
+    );
+}
+
+#[test]
+fn account_config_set_preemptive_switch_percent_supports_default_clear() {
+    let home = TempDir::new().unwrap();
+    let config_path = home.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        "[account_pool]\npreemptive_switch_percent = 90.0\n",
+    )
+    .unwrap();
+
+    let reset = Command::new(cargo_bin("codex").unwrap())
+        .env("CODEX_HOME", home.path())
+        .args([
+            "account",
+            "config",
+            "set-preemptive-switch-percent",
+            "default",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        reset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reset.stderr)
+    );
+    let saved: toml::Value =
+        toml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert!(
+        saved
+            .get("account_pool")
+            .and_then(|table| table.get("preemptive_switch_percent"))
+            .is_none(),
+        "expected preemptive_switch_percent to be cleared: {saved}"
+    );
+
+    let show = Command::new(cargo_bin("codex").unwrap())
+        .env("CODEX_HOME", home.path())
+        .args(["account", "config", "show"])
+        .output()
+        .unwrap();
+    assert!(show.status.success());
+    let text = String::from_utf8_lossy(&show.stdout);
+    assert!(text.contains("preemptive_switch_percent=95"), "{text}");
+    assert!(
+        text.contains("mid_turn_preemptive_switch_percent=98"),
+        "{text}"
+    );
+}

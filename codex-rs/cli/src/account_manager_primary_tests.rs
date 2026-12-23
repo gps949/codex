@@ -18,6 +18,7 @@ fn manager_host_page_distinguishes_saved_credentials_from_remote_connection() {
             message: Some("Host sign-in and inference selection are independent.".into()),
         }),
         paused: false,
+        manual_selection: false,
         active_profile_id: None,
         accounts: Vec::new(),
         settings: serde_json::Value::Null,

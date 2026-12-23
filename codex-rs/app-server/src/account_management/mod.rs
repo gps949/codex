@@ -71,6 +71,7 @@ pub struct AccountManagerInventory {
     pub primary_login: Option<PrimaryLoginView>,
     pub reset_journals: Vec<ResetJournalView>,
     pub paused: bool,
+    pub manual_selection: bool,
     pub active_profile_id: Option<String>,
     pub accounts: Vec<ManagedAccountView>,
     pub settings: serde_json::Value,

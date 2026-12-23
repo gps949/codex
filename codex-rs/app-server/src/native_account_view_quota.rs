@@ -85,6 +85,9 @@ fn refresh_message(message: &str, language: NativeAccountLanguage) -> String {
     let translated = match message {
         "Quota updated" => "额度已更新",
         "Backend recovery confirmed" => "后端已确认额度恢复",
+        "Backend denies ordinary usage; paid overage credits are available if `account_pool.use_overage_credits` is enabled." => {
+            "后端拒绝普通使用；启用 `account_pool.use_overage_credits` 后可使用付费余额。"
+        }
         "Backend denies ordinary usage; cached percentages do not grant permission. Wait for reset or inspect available reset credits." => {
             "后端仍拒绝普通使用；缓存百分比不代表可用。等待重置或查看可用重置券。"
         }

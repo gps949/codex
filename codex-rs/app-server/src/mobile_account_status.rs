@@ -349,6 +349,12 @@ fn detail_at(
             format!("{plan:?}").to_ascii_lowercase()
         ));
     }
+    lines.push(localized!(
+        language,
+        "Priority: {}",
+        "优先级：{}",
+        account.priority
+    ));
     lines.push(selection_control(pool, account, language));
     for (name, window, primary) in [
         (
@@ -896,12 +902,11 @@ fn selection_control(
                 "重试：/account retry {selector}（重新探测额度）"
             )
         }
-        AccountPoolAvailability::Disabled => language
-            .text(
-                "Enable this account on the host before selecting it.",
-                "请先在主机上启用此账号。",
-            )
-            .into(),
+        AccountPoolAvailability::Disabled => localized!(
+            language,
+            "Enable: /account enable {selector}",
+            "启用：/account enable {selector}"
+        ),
         AccountPoolAvailability::AuthenticationUnavailable { .. } => language
             .text(
                 "Sign in again on the host before selecting this account.",

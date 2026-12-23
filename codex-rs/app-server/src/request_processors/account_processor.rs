@@ -1592,6 +1592,18 @@ impl AccountRequestProcessor {
             }
         };
 
+        if let Err(error) = codex_login::ApiAccountStore::new(
+            config.codex_home.to_path_buf(),
+            config.cli_auth_credentials_store_mode,
+            config.auth_keyring_backend_kind(),
+        )
+        .select(codex_login::ApiAccountSelection::Subscription)
+        {
+            return Err(internal_error(format!(
+                "failed to reset manual API account selection: {error}"
+            )));
+        }
+
         Ok(codex_app_server_protocol::AccountPoolUseResponse {
             active_profile_id: identity.profile_id.to_string(),
             generation: identity.generation,

@@ -53,6 +53,37 @@ pub(super) fn render_account_view_and_exit(
     let now = Utc::now();
     let suspended = AccountPoolRuntime::is_home_suspended(&config.codex_home);
     let mut warnings = Vec::new();
+    let manual_api_selected = if config.codex_home.join("api-accounts.json").exists() {
+        match codex_login::ApiAccountStore::new(
+            config.codex_home.to_path_buf(),
+            config.cli_auth_credentials_store_mode,
+            config.auth_keyring_backend_kind(),
+        )
+        .load()
+        {
+            Ok(api_state) => match api_state.selection {
+                codex_login::ApiAccountSelection::Subscription => false,
+                codex_login::ApiAccountSelection::Manual { profile_id } => {
+                    let label = api_state
+                        .accounts
+                        .iter()
+                        .find(|account| account.id == profile_id)
+                        .map(|account| account.label.as_str())
+                        .unwrap_or(profile_id.as_str());
+                    warnings.push(format!(
+                        "Manual API target ({label}) is selected; subsequent requests are billed by that provider. Run `codex account auto` or `codex account use <profile>` to return to subscriptions."
+                    ));
+                    true
+                }
+            },
+            Err(error) => {
+                warnings.push(format!("API account selection could not be read: {error}"));
+                false
+            }
+        }
+    } else {
+        false
+    };
     let runtime = match AccountRuntimeStateStore::new(config.codex_home.to_path_buf()).load() {
         Ok(runtime) => Some(runtime),
         Err(error) => {
@@ -75,6 +106,7 @@ pub(super) fn render_account_view_and_exit(
         let profile = &record.profile;
         let state = runtime_by_id.get(&profile.id).copied();
         let active = !suspended
+            && !manual_api_selected
             && runtime
                 .as_ref()
                 .and_then(|runtime| runtime.active_profile_id.as_ref())
@@ -192,11 +224,16 @@ pub(super) fn render_account_view_and_exit(
             )
             .into(),
             return_to_preferred: config.account_pool.effective_return_to_preferred(),
-            preemptive_switch: config
-                .account_pool
-                .effective_preemptive_switch_percent()
-                .map(|percent| format!("{percent:.0}%"))
-                .unwrap_or_else(|| "disabled".into()),
+            preemptive_switch: match (
+                config.account_pool.effective_preemptive_switch_percent(),
+                config.account_pool.effective_mid_turn_switch_percent(),
+            ) {
+                (Some(percent), Some(mid_turn)) if (mid_turn - percent).abs() > f64::EPSILON => {
+                    format!("{percent:.0}% ({mid_turn:.0}% mid-turn)")
+                }
+                (Some(percent), _) => format!("{percent:.0}%"),
+                (None, _) => "disabled".into(),
+            },
             use_overage_credits: config.account_pool.effective_use_overage_credits(),
         }),
     };

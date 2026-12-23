@@ -17,10 +17,10 @@ pub(crate) struct AccountManageArgs {
     #[arg(long, default_value = "127.0.0.1:0")]
     listen: SocketAddr,
     /// Browser origin served by your authenticated HTTPS reverse proxy.
-    #[arg(long = "allow-origin")]
+    #[arg(long = "allow-origin", conflicts_with = "tui")]
     allowed_origins: Vec<String>,
     /// Keep the manager URL in the terminal without opening a browser.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "tui")]
     no_open: bool,
 }
 

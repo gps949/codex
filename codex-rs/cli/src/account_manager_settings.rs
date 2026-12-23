@@ -83,13 +83,17 @@ pub(super) async fn choose(settings: &Value, locale: Locale) -> anyhow::Result<O
                     ],
                 )
             };
+            let current =
+                settings[key]
+                    .as_str()
+                    .unwrap_or(if choice == "1" { "smart" } else { "never" });
             for (index, (value, description)) in options.iter().enumerate() {
                 println!(
                     "{} {}: {}{}",
                     index + 1,
                     value,
                     locale.text(description),
-                    if settings[key].as_str() == Some(value) {
+                    if current == *value {
                         locale.text(" (current)")
                     } else {
                         ""

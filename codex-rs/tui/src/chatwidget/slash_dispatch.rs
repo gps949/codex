@@ -1669,11 +1669,8 @@ impl ChatWidget {
                 .send(AppEvent::UpdateAccountPoolRotationStrategy { strategy });
             return;
         }
-        if let Some(rest) = trimmed
-            .strip_prefix("retry ")
-            .or_else(|| trimmed.strip_prefix("RETRY "))
-        {
-            let selector = unquote(rest);
+        if lower.starts_with("retry ") {
+            let selector = unquote(&trimmed["retry ".len()..]);
             if selector.is_empty() {
                 self.add_error_message("Usage: /account retry <label|id>".to_string());
                 return;
@@ -1685,17 +1682,15 @@ impl ChatWidget {
                 });
             return;
         }
-        let selector = if let Some(rest) = trimmed
-            .strip_prefix("use ")
-            .or_else(|| trimmed.strip_prefix("USE "))
-        {
-            unquote(rest)
+        let selector = if lower.starts_with("use ") {
+            unquote(&trimmed["use ".len()..])
         } else {
             unquote(trimmed)
         };
         if selector.is_empty() {
             self.add_error_message(
-                "Usage: /account [auto | retry <label|id> | <label|id>]".to_string(),
+                "Usage: /account [refresh | auto [--force] | retry <name|id> | use <name|id> | strategy [smart|fill-first|earliest-reset|least-used] | overage-credits [on|off] | <name|id>]"
+                    .to_string(),
             );
             return;
         }

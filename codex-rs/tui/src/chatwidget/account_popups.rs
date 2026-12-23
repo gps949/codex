@@ -452,7 +452,7 @@ fn account_rate_limit_description(
     if let Some(resets_at) = window.resets_at {
         let remaining_seconds = resets_at.saturating_sub(now.timestamp());
         let (prefix, countdown) = if remaining_seconds <= 0 {
-            (", reset ", "now".to_string())
+            (", ", "reset passed".to_string())
         } else {
             (", reset ", format_reset_countdown(remaining_seconds as u64))
         };

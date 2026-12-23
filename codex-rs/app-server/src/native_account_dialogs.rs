@@ -168,6 +168,12 @@ pub(super) fn receipt(message: &str, language: NativeAccountLanguage) -> &str {
         "Local quota cooldown cleared for one probe. No reset credit was used." => {
             "已清除本地额度冷却，可尝试一次；未使用重置券。"
         }
+        "Automatic subscription selection applied using the current rotation strategy." => {
+            "已按当前轮换策略自动选择订阅账号。"
+        }
+        "Returned to subscriptions. No eligible account is currently available; quota cooldowns were retained." => {
+            "已恢复使用订阅账号池；当前暂无可用账号，冷却状态已保留。"
+        }
         "Returned to subscription account selection. Exhausted accounts retain their cooldowns." => {
             "已恢复使用订阅账号池；耗尽账号保留冷却状态。"
         }
@@ -216,6 +222,18 @@ pub(super) fn receipt(message: &str, language: NativeAccountLanguage) -> &str {
         }
         "Reset credit redeemed. Checking fresh quota before confirming local recovery." => {
             "已兑换重置券；正在查询最新额度以确认本地恢复。"
+        }
+        "Original reset operation already completed. Refresh quota for its current status." => {
+            "原重置操作已完成，请刷新额度查看当前状态。"
+        }
+        "Backend reported a partial or unconfirmed reset. Checking fresh quota." => {
+            "后端报告部分重置或结果待确认；正在查询最新额度。"
+        }
+        "Backend reported no new redemption. Checking quota before confirming recovery." => {
+            "后端未报告新的兑换；正在查询额度以确认恢复。"
+        }
+        "No reset was applied. Refresh quota or inspect available credits." => {
+            "未执行重置；请刷新额度或查看可用重置券。"
         }
         "Requesting browser verification code" => "正在请求浏览器验证码",
         "Waiting for browser verification" => "等待浏览器验证",

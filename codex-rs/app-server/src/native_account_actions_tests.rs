@@ -200,6 +200,7 @@ fn fixture() -> FrozenAccountInventory {
             login_state: "signedIn".into(),
             disabled: false,
             detail: AccountDetail::Subscription {
+                priority: 0,
                 plan: "Business".into(),
                 email: Some("work@example.test".into()),
                 primary: None,

@@ -118,6 +118,7 @@ pub(crate) async fn run(
                 remote_control,
             };
             print_remote_control_start_output(&output, command.json)?;
+            print_remote_control_host_signin_summary(&root_config_overrides, command.json).await;
         }
         return Ok(());
     }
@@ -130,6 +131,7 @@ pub(crate) async fn run(
             )?;
             let output = codex_app_server_daemon::ensure_remote_control_ready().await?;
             print_remote_control_start_output(&output, command.json)?;
+            print_remote_control_host_signin_summary(&root_config_overrides, command.json).await;
         }
         Some(RemoteControlSubcommand::Stop) => {
             print_remote_control_progress(command.json, "Stopping remote control...")?;
@@ -379,6 +381,45 @@ fn print_remote_control_start_output(
         println!("{line}");
     }
     Ok(())
+}
+
+async fn print_remote_control_host_signin_summary(
+    root_config_overrides: &CliConfigOverrides,
+    json: bool,
+) {
+    if json {
+        return;
+    }
+    let Ok(overrides) = root_config_overrides.parse_overrides() else {
+        return;
+    };
+    let Ok(config) = ConfigBuilder::default()
+        .cli_overrides(overrides)
+        .build()
+        .await
+    else {
+        return;
+    };
+    if !config.codex_home.join("account-profiles.json").exists() {
+        return;
+    }
+    let observed = codex_login::observe_primary_login(&config.auth_config());
+    match observed.email.as_deref() {
+        Some(email) if !observed.label.contains(email) => {
+            println!(
+                "Host sign-in: {} ({email}) [{}]",
+                observed.label,
+                observed.status.as_str()
+            );
+        }
+        _ => {
+            println!(
+                "Host sign-in: {} [{}]",
+                observed.label,
+                observed.status.as_str()
+            );
+        }
+    }
 }
 
 fn print_foreground_ready_output(

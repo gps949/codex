@@ -246,6 +246,30 @@ impl AccountManager {
         );
         let parsed: codex_config::AccountPoolConfigToml =
             serde_json::from_value(serde_json::Value::Object(values.clone()))?;
+        if let Some(percent) = parsed.preemptive_switch_percent {
+            anyhow::ensure!(
+                percent.is_finite() && (0.0..=100.0).contains(&percent),
+                "preemptive_switch_percent must be a finite percentage between 0 and 100"
+            );
+        }
+        if let Some(minutes) = parsed.window_warmup_interval_minutes {
+            anyhow::ensure!(
+                (5..=1440).contains(&minutes),
+                "window_warmup_interval_minutes must be between 5 and 1440"
+            );
+        }
+        if let Some(minutes) = parsed.max_reset_wait_minutes {
+            anyhow::ensure!(
+                minutes <= 1440,
+                "max_reset_wait_minutes must be between 0 and 1440"
+            );
+        }
+        if let Some(minutes) = parsed.auto_reset_credit_min_wait_minutes {
+            anyhow::ensure!(
+                (0..=1440).contains(&minutes),
+                "auto_reset_credit_min_wait_minutes must be between 0 and 1440"
+            );
+        }
         let mut edits: Vec<ConfigEdit> = values
             .iter()
             .filter(|(_, value)| value.is_null())

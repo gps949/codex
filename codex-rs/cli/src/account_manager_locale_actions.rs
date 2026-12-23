@@ -57,6 +57,11 @@ pub(super) fn chinese(english: &str) -> Option<&'static str> {
         }
         "Stored credentials: {}" => "保存的凭据：{}",
         "Available" => "可用",
+        "Paid credits: {}" => "付费余额：{}",
+        "Spend limit reached" => "已达消费上限",
+        "Unlimited" => "无上限",
+        "{} available" => "可用 {}",
+        "Reported reset in {}d {}h {}m" => "报告将在 {} 天 {} 小时 {} 分钟后重置",
         "Needs attention" => "需要处理",
         "The phone must use the matching account and workspace. A new owner may require pairing again." => {
             "手机需使用对应账号和工作区；主登录身份改变后可能需要重新配对。"

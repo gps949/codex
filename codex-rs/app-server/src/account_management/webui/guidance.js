@@ -58,12 +58,25 @@
       : t("Reset time passed; check quota");
   }
   function action(account) {
-    if (account.disabled) return { label: t("Enable account"), type: "enable" };
+    if (account.disabled)
+      return {
+        key: "Enable account",
+        label: t("Enable account"),
+        type: "enable",
+      };
     if (account.loginState !== "signedIn")
-      return { label: t("Complete login"), type: "login" };
+      return {
+        key: "Complete login",
+        label: t("Complete login"),
+        type: "login",
+      };
     if (account.availability === "coolingDown")
-      return { label: t("Refresh quota"), type: "refresh" };
-    return { label: t("Use account"), type: "use" };
+      return {
+        key: "Refresh quota",
+        label: t("Refresh quota"),
+        type: "refresh",
+      };
+    return { key: "Use account", label: t("Use account"), type: "use" };
   }
   function reason(account) {
     if (account.disabled)

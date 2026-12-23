@@ -191,28 +191,27 @@ fn account_pool_check_with_install_dir(config: &Config, install_dir: Option<&Pat
         config.account_pool.effective_use_overage_credits()
     ));
 
-    if let Some(install_dir) = install_dir {
-        let packages_dir = install_dir.join(".codex-packages");
-        if let Ok(entries) = fs::read_dir(&packages_dir) {
-            let release_count = entries
-                .flatten()
-                .filter(|entry| {
-                    entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| name.starts_with("release."))
-                })
-                .count();
-            details.push(format!(
-                "installed release generations ({}): {release_count}",
+    if let Some(packages_dir) = install_dir.and_then(find_codex_packages_dir)
+        && let Ok(entries) = fs::read_dir(&packages_dir)
+    {
+        let release_count = entries
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("release."))
+            })
+            .count();
+        details.push(format!(
+            "installed release generations ({}): {release_count}",
+            packages_dir.display()
+        ));
+        if release_count > 3 {
+            warnings.push(format!(
+                "{release_count} release generations exist under {}; rerun the fork installer (install.sh) to prune superseded releases",
                 packages_dir.display()
             ));
-            if release_count > 3 {
-                warnings.push(format!(
-                    "{release_count} release generations exist under {}; rerun ./install.sh to prune superseded releases",
-                    packages_dir.display()
-                ));
-            }
         }
     }
 
@@ -377,18 +376,63 @@ fn account_pool_check_with_install_dir(config: &Config, install_dir: Option<&Pat
     .details(details)
 }
 
+fn find_codex_packages_dir(install_dir: &Path) -> Option<std::path::PathBuf> {
+    let direct = install_dir.join(".codex-packages");
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    install_dir
+        .ancestors()
+        .find(|ancestor| ancestor.file_name() == Some(std::ffi::OsStr::new(".codex-packages")))
+        .map(Path::to_path_buf)
+}
+
 fn count_unresolved_reset_journals(codex_home: &Path) -> usize {
-    let dir = codex_home.join("reset-credit-journal");
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+    let mut unresolved = 0usize;
+    if let Ok(entries) = fs::read_dir(codex_home) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with(".rate-limit-reset-credit-") || !name.ends_with(".json") {
+                continue;
+            }
+            if !is_confirmed_automatic_reset_journal(&entry.path()) {
+                unresolved += 1;
+            }
+        }
+    }
+    if codex_home
+        .join(".manual-rate-limit-reset-credits.json")
+        .exists()
+        && !matches!(
+            codex_login::automatic_reset_spending_blocked(codex_home),
+            Ok(false)
+        )
+    {
+        unresolved += 1;
+    }
+    unresolved
+}
+
+fn is_confirmed_automatic_reset_journal(path: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
     };
-    entries
-        .flatten()
-        .filter(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_file())
-                && entry.path().extension().and_then(|ext| ext.to_str()) == Some("json")
-        })
-        .count()
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return false;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    value.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+        && value
+            .get("phase")
+            .and_then(|phase| phase.get("state"))
+            .and_then(serde_json::Value::as_str)
+            == Some("confirmed")
 }
 
 #[cfg(test)]
@@ -487,5 +531,70 @@ mod tests {
         let check = account_pool_check_with_install_dir(&config, Some(install_dir.path()));
         assert_eq!(check.status, CheckStatus::Warning);
         assert!(check.summary.contains("4 release generations"));
+    }
+
+    #[tokio::test]
+    async fn account_pool_check_finds_packages_dir_from_symlinked_release_bin() {
+        let home = TempDir::new().expect("tempdir");
+        let install_dir = TempDir::new().expect("install tempdir");
+        let packages = install_dir.path().join(".codex-packages");
+        for idx in 0..4 {
+            fs::create_dir_all(packages.join(format!("release.old-{idx}")))
+                .expect("create release dir");
+        }
+        let release_bin = packages.join("release.old-0").join("package").join("bin");
+        fs::create_dir_all(&release_bin).expect("create release bin");
+        let config = test_config(home.path()).await;
+
+        let check = account_pool_check_with_install_dir(&config, Some(&release_bin));
+        assert_eq!(check.status, CheckStatus::Warning);
+        assert!(check.summary.contains("4 release generations"));
+    }
+
+    #[tokio::test]
+    async fn account_pool_check_counts_unresolved_journals_and_ignores_confirmed() {
+        let home = TempDir::new().expect("tempdir");
+        let confirmed_name = format!(".rate-limit-reset-credit-{}.json", "a".repeat(40));
+        let pending_name = format!(".rate-limit-reset-credit-{}.json", "b".repeat(40));
+        fs::write(
+            home.path().join(confirmed_name),
+            json!({
+                "version": 1,
+                "phase": { "state": "confirmed", "outcome": "quotaRecovered" }
+            })
+            .to_string(),
+        )
+        .expect("write confirmed journal");
+        assert_eq!(count_unresolved_reset_journals(home.path()), 0);
+
+        fs::write(
+            home.path().join(pending_name),
+            json!({
+                "version": 1,
+                "phase": { "state": "pending" }
+            })
+            .to_string(),
+        )
+        .expect("write pending journal");
+        fs::write(
+            home.path().join(".manual-rate-limit-reset-credits.json"),
+            json!({
+                "version": 2,
+                "operations": [{
+                    "ownerDigest": "0".repeat(64),
+                    "idempotencyKey": "req-1",
+                    "creditId": "cred-1",
+                    "phase": { "state": "pending" }
+                }]
+            })
+            .to_string(),
+        )
+        .expect("write pending manual journal");
+
+        assert_eq!(count_unresolved_reset_journals(home.path()), 2);
+        let config = test_config(home.path()).await;
+        let check = account_pool_check_with_install_dir(&config, None);
+        assert_eq!(check.status, CheckStatus::Warning);
+        assert!(check.summary.contains("2 unconfirmed reset-credit journal"));
     }
 }

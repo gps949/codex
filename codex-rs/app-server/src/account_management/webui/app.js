@@ -466,8 +466,17 @@
       : inventory.paused
         ? t("Subscription accounts paused")
         : selected?.label || t("No subscription account selected");
+    const manualSub =
+      !manualApi &&
+      !inventory.paused &&
+      Boolean(inventory.manualSelection) &&
+      Boolean(selected);
     $("selection-title").textContent = t(
-      manualApi ? "Current selection" : "Last selected subscription",
+      manualApi
+        ? "Current selection"
+        : manualSub
+          ? "Manual subscription selection"
+          : "Last selected subscription",
     );
     $("selection-note").textContent = manualApi
       ? api
@@ -476,9 +485,14 @@
             url: api.baseUrl,
           })
         : t("Select a subscription account or an enabled API account.")
-      : selected && !inventory.paused
-        ? guidance.status(selected.availability)
-        : t("Select an available account or repair its login below.");
+      : manualSub
+        ? t(
+            "{status} · Pinned manually; return to automatic scheduling when ready.",
+            { status: guidance.status(selected.availability) },
+          )
+        : selected && !inventory.paused
+          ? guidance.status(selected.availability)
+          : t("Select an available account or repair its login below.");
     $("paused-notice").hidden = !inventory.paused;
     updateClocks();
     renderGuidance();
@@ -505,7 +519,10 @@
         ),
       },
     );
-    $("automatic").hidden = !manualApi && !inventory.paused;
+    $("automatic").hidden = !manualApi && !inventory.paused && !manualSub;
+    $("automatic").textContent = t(
+      manualSub ? "Resume automatic selection" : "Return to subscriptions",
+    );
     $("automatic").disabled = state.busy;
     $("refresh-all").disabled =
       state.busy ||
@@ -677,7 +694,7 @@
       );
       const next = guidance.action(account);
       const primaryAction = button(
-        next.label,
+        next.key || next.label,
         () => runAccountAction(account, next.type),
         "link",
       );
@@ -986,7 +1003,7 @@
         );
         const next = guidance.action(account);
         const mainAction = button(
-          next.label,
+          next.key || next.label,
           () => runAccountAction(account, next.type),
           "primary",
         );
@@ -1940,8 +1957,8 @@
         "Warmup interval (minutes)",
         "number",
         5,
-        "The scheduler enforces a minimum of 5 minutes.",
-        { min: 5, max: Number.MAX_SAFE_INTEGER, step: 1, required: true },
+        "The scheduler enforces a minimum of 5 minutes (up to 1440).",
+        { min: 5, max: 1440, step: 1, required: true },
       ],
       [
         "resume_after_reset",
@@ -1977,8 +1994,8 @@
         "Minimum wait before a credit (minutes)",
         "number",
         60,
-        "Skip automatic redemption when a natural reset is within this many minutes. Waiting does not spend credits.",
-        { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1, required: true },
+        "Skip automatic redemption when a natural reset is within this many minutes (0–1440). Waiting does not spend credits.",
+        { min: 0, max: 1440, step: 1, required: true },
       ],
       [
         "use_overage_credits",
@@ -2690,13 +2707,19 @@
   $("edit-api-fallback").addEventListener("click", showApiFallback);
   $("refresh-all").addEventListener("click", () => refreshQuota());
   $("review-reset").addEventListener("click", showPendingReset);
-  $("automatic").addEventListener("click", () =>
+  $("automatic").addEventListener("click", () => {
+    const manualSub =
+      state.inventory?.apiSelection?.type !== "manual" &&
+      !state.inventory?.paused &&
+      Boolean(state.inventory?.manualSelection);
     confirmOperation(
-      "Return to subscriptions",
-      "Exit manual API selection and use subscription scheduling for subsequent requests. If no account is eligible, existing cooldowns are kept. Your configured paid fallback policy still applies.",
+      manualSub ? "Resume automatic selection" : "Return to subscriptions",
+      manualSub
+        ? "Clear the manual subscription pin and let the configured rotation strategy select accounts automatically. Existing quota cooldowns are kept."
+        : "Exit manual API selection and use subscription scheduling for subsequent requests. If no account is eligible, existing cooldowns are kept. Your configured paid fallback policy still applies.",
       { type: "automatic" },
-    ),
-  );
+    );
+  });
   for (const id of ["account-search", "account-filter"])
     $(id).addEventListener(id === "account-search" ? "input" : "change", () => {
       state.page = 0;

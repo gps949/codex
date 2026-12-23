@@ -109,13 +109,14 @@ function createElement(tag, id = '') {
   return node;
 }
 
-async function runHarness(initialSettings, search = '') {
+async function runHarness(initialSettings, search = '', inventoryOverrides = {}) {
   const byId = new Map();
   const getById = (id) => {
     if (!byId.has(id)) byId.set(id, createElement('div', id));
     return byId.get(id);
   };
   const root = getById('app');
+  getById('account-filter').value = 'all';
   const operations = [];
   let currentSettings = { ...initialSettings };
   const makeInventory = () => ({
@@ -123,6 +124,7 @@ async function runHarness(initialSettings, search = '') {
     primaryLogin: null,
     resetJournals: [],
     paused: false,
+    manualSelection: false,
     activeProfileId: null,
     accounts: [],
     settings: { ...currentSettings },
@@ -130,6 +132,7 @@ async function runHarness(initialSettings, search = '') {
     apiAccounts: [],
     apiSelection: { mode: 'automatic' },
     apiFallback: { mode: 'off' },
+    ...inventoryOverrides,
   });
   const storage = new Map([['codex.accountManager.sessionToken', 'fixture-session']]);
   const windowObj = {
@@ -324,7 +327,44 @@ async function runHarness(initialSettings, search = '') {
   ]);
   await zhDialog.close();
 
-  console.log('WebUI settings dialog harness: unset, explicit 95%, clear to default, and presets passed');
+  // Manual subscription selection exposes the resume-automatic button and Chinese refresh icon.
+  const manualFixture = {
+    manualSelection: true,
+    activeProfileId: 'seat-1',
+    accounts: [
+      {
+        profileId: 'seat-1',
+        label: 'Work',
+        priority: 0,
+        disabled: false,
+        loginState: 'signedIn',
+        availability: 'coolingDown',
+        rateLimits: { primary: null, secondary: null },
+      },
+    ],
+  };
+  const manualEn = await runHarness({ rotation_strategy: 'smart' }, '', manualFixture);
+  assert.equal(manualEn.getById('selection-title').textContent, 'Manual subscription selection');
+  assert.equal(manualEn.getById('automatic').hidden, false);
+  assert.equal(manualEn.getById('automatic').textContent, 'Resume automatic selection');
+  await manualEn.getById('automatic').dispatch('click');
+  assert.equal(manualEn.getById('dialog-title').textContent, 'Resume automatic selection');
+  await manualEn.getById('action-form').dispatch('submit');
+  assert.deepEqual(manualEn.operations.at(-1), { type: 'automatic' });
+
+  const manualZh = await runHarness({ rotation_strategy: 'smart' }, '?lang=zh-CN', manualFixture);
+  assert.equal(manualZh.getById('selection-title').textContent, '手动选择的订阅账号');
+  assert.equal(manualZh.getById('automatic').hidden, false);
+  assert.equal(manualZh.getById('automatic').textContent, '恢复自动调度');
+  const zhRowButtons = manualZh.getById('account-rows').querySelectorAll('button');
+  const zhRefresh = zhRowButtons.find((btn) => btn.textContent.includes('刷新额度'));
+  assert.ok(zhRefresh, 'expected Chinese refresh quota button');
+  assert.ok(
+    zhRefresh.children.some((child) => child.textContent === '↻'),
+    'expected Chinese Refresh quota button to preserve its ↻ icon',
+  );
+
+  console.log('WebUI settings dialog harness: unset, explicit 95%, clear to default, presets, and manual selection passed');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

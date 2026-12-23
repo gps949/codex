@@ -150,8 +150,16 @@ pub(super) fn render(
         } else {
             ' '
         };
-        let primary = percent(account.rate_limits.primary.as_ref());
-        let weekly = percent(account.rate_limits.secondary.as_ref());
+        let primary = percent(
+            account.rate_limits.primary.as_ref(),
+            inventory.host_now,
+            locale,
+        );
+        let weekly = percent(
+            account.rate_limits.secondary.as_ref(),
+            inventory.host_now,
+            locale,
+        );
         let credits = account
             .reset_credit_count
             .map_or_else(|| "?".into(), |count| count.to_string());
@@ -261,13 +269,19 @@ pub(super) fn render(
 
 fn percent(
     window: Option<&codex_app_server::account_management::ManagedRateLimitWindow>,
+    host_now: i64,
+    locale: Locale,
 ) -> String {
-    window
-        .filter(|window| window.used_percent.is_finite())
-        .map_or_else(
-            || "?".into(),
-            |window| format!("{:.0}%", window.used_percent.clamp(0.0, 100.0)),
-        )
+    let Some(window) = window.filter(|window| window.used_percent.is_finite()) else {
+        return "?".into();
+    };
+    if window
+        .resets_at
+        .is_some_and(|resets_at| resets_at <= host_now)
+    {
+        return locale.text("stale").into();
+    }
+    format!("{:.0}%", window.used_percent.clamp(0.0, 100.0))
 }
 
 pub(super) fn clean(value: &str) -> String {

@@ -71,6 +71,7 @@ struct FrozenAccount {
 #[derive(Clone)]
 enum AccountDetail {
     Subscription {
+        priority: u32,
         plan: String,
         email: Option<String>,
         primary: Option<ManagedRateLimitWindow>,
@@ -242,6 +243,7 @@ impl FrozenAccountInventory {
                 login_state: account.login_state,
                 disabled: account.disabled,
                 detail: AccountDetail::Subscription {
+                    priority: account.priority,
                     plan: account.plan.unwrap_or_default(),
                     email: account.email,
                     primary: account.rate_limits.primary,
