@@ -476,16 +476,6 @@ fn restore_runtime_state(
         .map(|snapshot| snapshot.profile.id)
         .collect::<std::collections::HashSet<_>>();
 
-    for profile_state in &runtime_state.profiles {
-        if !known_profiles.contains(&profile_state.profile_id) {
-            continue;
-        }
-        pool.update_rate_limits(&profile_state.profile_id, profile_state.rate_limits.clone())?;
-        if let Some(observation) = profile_state.window_warmup.clone() {
-            let _ = pool.record_window_warmup(&profile_state.profile_id, observation);
-        }
-    }
-
     // Restore persisted cooldowns, rate limits, and warmup observations directly without
     // fabricating a new local quota refusal (`quota_failure_pending = true`).
     pool.restore_persisted_runtime_state(runtime_state);

@@ -130,7 +130,7 @@ async function runHarness(initialSettings, search = '', inventoryOverrides = {})
     settings: { ...currentSettings },
     loginJobs: [],
     apiAccounts: [],
-    apiSelection: { mode: 'automatic' },
+    apiSelection: { type: 'subscription' },
     apiFallback: { mode: 'off' },
     ...inventoryOverrides,
   });

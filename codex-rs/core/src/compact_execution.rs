@@ -73,6 +73,7 @@ impl LocalCompactionExecution {
         turn: &TurnContext,
         execution_auth: &ExecutionAuth,
         history: &ContextManager,
+        cancellation: &tokio_util::sync::CancellationToken,
     ) -> Result<Self> {
         let api_target = turn.extension_data.get::<ApiExecutionTarget>();
         let mode = if api_target.is_some() {
@@ -108,13 +109,15 @@ impl LocalCompactionExecution {
         let binding = match mode.capture_binding() {
             Ok(binding) => binding,
             Err(_) if api_target.is_none() && mode.multi_account_enabled() => {
-                let cancellation = tokio_util::sync::CancellationToken::new();
                 crate::account_pool_recovery::probe_for_recovery(
                     execution_auth,
                     turn.config.as_ref(),
-                    &cancellation,
+                    cancellation,
                 )
                 .await;
+                if cancellation.is_cancelled() {
+                    return Err(CodexErr::TurnAborted);
+                }
                 let mut rescue_notice = None;
                 if execution_auth.active_lease().is_none()
                     && let Some(identity) = execution_auth.quota_rescue_identity()
@@ -122,7 +125,7 @@ impl LocalCompactionExecution {
                         execution_auth,
                         &identity,
                         turn.config.as_ref(),
-                        &cancellation,
+                        cancellation,
                     )
                     .await
                 {
@@ -132,6 +135,9 @@ impl LocalCompactionExecution {
                         &rescue.profile_id,
                         /*safe_to_continue*/ true,
                     ));
+                }
+                if cancellation.is_cancelled() {
+                    return Err(CodexErr::TurnAborted);
                 }
                 let binding = mode
                     .capture_binding()
@@ -260,7 +266,14 @@ impl LocalCompactionExecution {
                         .send_event(turn, EventMsg::Warning(WarningEvent { message }))
                         .await;
                 }
-                *self = Box::pin(Self::capture(session, turn, execution_auth, history)).await?;
+                *self = Box::pin(Self::capture(
+                    session,
+                    turn,
+                    execution_auth,
+                    history,
+                    &step_context.turn_cancellation,
+                ))
+                .await?;
                 Ok(true)
             }
             SamplingFailoverDirective::PoolExhausted { cause, .. } => {
@@ -298,7 +311,14 @@ impl LocalCompactionExecution {
                             }),
                         )
                         .await;
-                    *self = Box::pin(Self::capture(session, turn, execution_auth, history)).await?;
+                    *self = Box::pin(Self::capture(
+                        session,
+                        turn,
+                        execution_auth,
+                        history,
+                        cancellation,
+                    ))
+                    .await?;
                     return Ok(true);
                 }
                 if let Some(rescue) = try_reset_credit_rescue(
@@ -329,7 +349,14 @@ impl LocalCompactionExecution {
                             }),
                         )
                         .await;
-                    *self = Box::pin(Self::capture(session, turn, execution_auth, history)).await?;
+                    *self = Box::pin(Self::capture(
+                        session,
+                        turn,
+                        execution_auth,
+                        history,
+                        cancellation,
+                    ))
+                    .await?;
                     return Ok(true);
                 }
                 let max_wait = wait_budget.remaining();
@@ -371,7 +398,14 @@ impl LocalCompactionExecution {
                                 }),
                             )
                             .await;
-                        *self = Self::capture(session, turn, execution_auth, history).await?;
+                        *self = Box::pin(Self::capture(
+                            session,
+                            turn,
+                            execution_auth,
+                            history,
+                            cancellation,
+                        ))
+                        .await?;
                         return Ok(true);
                     }
                     if cancellation.is_cancelled() {

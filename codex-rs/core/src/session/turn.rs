@@ -200,7 +200,7 @@ pub(crate) struct McpStartupRequirements {
     required_plugins: HashSet<String>,
 }
 
-async fn recapture_step_context(
+pub(crate) async fn recapture_step_context(
     sess: &Arc<Session>,
     turn_context: Arc<TurnContext>,
     cancellation_token: &CancellationToken,

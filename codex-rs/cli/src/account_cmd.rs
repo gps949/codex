@@ -368,7 +368,14 @@ pub(crate) async fn run_account_auto(cli_config_overrides: CliConfigOverrides, f
     let runtime_store = AccountRuntimeStateStore::new(config.codex_home.to_path_buf());
     let selected_lease = match selected {
         Ok(lease) => {
-            if let Err(error) = runtime_store.select_automatic(Some(lease.profile().id.clone())) {
+            if let Err(error) = runtime_store.select_automatic_with_mode(
+                Some(lease.profile().id.clone()),
+                if force {
+                    codex_login::AccountSelectionMode::ForceProbe
+                } else {
+                    codex_login::AccountSelectionMode::AvailableOnly
+                },
+            ) {
                 eprintln!("Error saving automatic account selection: {error}");
                 std::process::exit(1);
             }
@@ -386,15 +393,6 @@ pub(crate) async fn run_account_auto(cli_config_overrides: CliConfigOverrides, f
             None
         }
     };
-    if let Err(error) = codex_login::ApiAccountStore::new(
-        config.codex_home.to_path_buf(),
-        config.cli_auth_credentials_store_mode,
-        config.auth_keyring_backend_kind(),
-    )
-    .select(codex_login::ApiAccountSelection::Subscription)
-    {
-        eprintln!("Warning: could not reset manual API account selection: {error}");
-    }
     if let Err(error) = codex_login::ApiAccountStore::new(
         config.codex_home.to_path_buf(),
         config.cli_auth_credentials_store_mode,

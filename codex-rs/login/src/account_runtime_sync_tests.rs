@@ -353,3 +353,32 @@ fn save_pool_does_not_resurrect_cleared_overage_credits_after_exhaustion() {
         .expect("persisted profile");
     assert!(!persisted.rate_limits.has_usable_credits());
 }
+
+#[test]
+fn select_automatic_with_force_clears_persisted_cooldown_without_manual_pin() {
+    let fixture = Fixture::new();
+    let first_lease = fixture.pool.activate(&fixture.first).unwrap();
+    fixture
+        .pool
+        .mark_exhausted(&first_lease, Some(fixture.reset))
+        .unwrap();
+    fixture.store.save_pool(&fixture.pool).unwrap();
+
+    fixture
+        .store
+        .select_automatic_with_mode(
+            Some(fixture.first.clone()),
+            AccountSelectionMode::ForceProbe,
+        )
+        .unwrap();
+    let saved = fixture.store.load().unwrap();
+    assert_eq!(saved.active_profile_id.as_ref(), Some(&fixture.first));
+    assert!(!saved.manual_selection);
+    let persisted = saved
+        .profiles
+        .iter()
+        .find(|profile| profile.profile_id == fixture.first)
+        .expect("persisted profile");
+    assert_eq!(persisted.exhausted_until, None);
+    assert_eq!(persisted.backend_resets_at, None);
+}

@@ -273,9 +273,9 @@ pub(crate) async fn activate_api_target(
     sess.services
         .model_client
         .replace_session_for_api_target(client_session, target);
-    let step = sess
-        .capture_step_context(Arc::clone(&rebound), cancellation)
-        .await?;
+    let step =
+        crate::session::turn::recapture_step_context(sess, Arc::clone(&rebound), cancellation)
+            .await?;
     sess.record_step_context(step.as_ref(), /*with_input*/ false)
         .await?;
     sess.send_event(&rebound, EventMsg::Warning(WarningEvent {

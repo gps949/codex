@@ -2012,10 +2012,11 @@
     function displayValue(spec) {
       const [name] = spec;
       let value = storedValue(spec);
-      if (name === "window_warmup_interval_minutes") value = Math.max(5, value);
+      if (name === "window_warmup_interval_minutes")
+        value = Math.min(1440, Math.max(5, value));
       if (name === "max_reset_wait_minutes") value = Math.min(1440, value);
       if (name === "auto_reset_credit_min_wait_minutes")
-        value = Math.max(0, value);
+        value = Math.min(1440, Math.max(0, value));
       return value;
     }
     function readValue([name, , type, fallback]) {

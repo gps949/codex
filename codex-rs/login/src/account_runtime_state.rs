@@ -519,6 +519,16 @@ impl AccountRuntimeStateStore {
         &self,
         active_profile_id: Option<AccountProfileId>,
     ) -> Result<(), AccountRuntimeStateError> {
+        self.select_automatic_with_mode(active_profile_id, AccountSelectionMode::AvailableOnly)
+    }
+
+    /// Returns shared scheduling to automatic mode, optionally clearing the selected profile's
+    /// persisted cooldown for one user-requested probe (`ForceProbe`).
+    pub fn select_automatic_with_mode(
+        &self,
+        active_profile_id: Option<AccountProfileId>,
+        mode: AccountSelectionMode,
+    ) -> Result<(), AccountRuntimeStateError> {
         let _lock = crate::account_file::lock(&self.codex_home)?;
         let mut state = self.load_unlocked()?;
         if let Some(ref profile_id) = active_profile_id
@@ -528,6 +538,10 @@ impl AccountRuntimeStateStore {
                 .find(|entry| &entry.profile_id == profile_id)
         {
             profile.preemptive_rotation_until = None;
+            if mode == AccountSelectionMode::ForceProbe {
+                profile.exhausted_until = None;
+                profile.backend_resets_at = None;
+            }
         }
         state.active_profile_id = active_profile_id;
         state.manual_selection = false;

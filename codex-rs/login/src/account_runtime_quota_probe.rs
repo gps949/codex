@@ -341,29 +341,32 @@ impl AccountRuntimeStateStore {
         lock_wait: std::time::Duration,
     ) -> Result<bool, AccountRuntimeStateError> {
         let lock_deadline = std::time::Instant::now() + lock_wait;
-        let _lock = loop {
-            if let Some(lock) = crate::account_file::try_lock(&self.codex_home)? {
-                break lock;
-            }
-            if std::time::Instant::now() >= lock_deadline {
+        let (_lock, _credentials, records) = loop {
+            let Some(lock) = crate::account_file::try_lock(&self.codex_home)? else {
+                if std::time::Instant::now() >= lock_deadline {
+                    return Ok(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                continue;
+            };
+            if crate::AccountPoolRuntime::is_home_suspended(&self.codex_home) {
                 return Ok(false);
             }
-            std::thread::sleep(std::time::Duration::from_millis(15));
-        };
-        if crate::AccountPoolRuntime::is_home_suspended(&self.codex_home) {
-            return Ok(false);
-        }
-        let profiles = crate::AccountProfileStore::new(self.codex_home.clone());
-        let records = profiles.load_profile_records_unlocked()?;
-        if std::fs::metadata(profiles.manifest_path())?.modified()? != probe.manifest_modified_at {
-            return Ok(false);
-        }
-        let _credentials = loop {
-            if let Some(lock) =
+            let profiles = crate::AccountProfileStore::new(self.codex_home.clone());
+            let records = profiles.load_profile_records_unlocked()?;
+            if std::fs::metadata(profiles.manifest_path())?.modified()?
+                != probe.manifest_modified_at
+            {
+                return Ok(false);
+            }
+            if let Some(credentials) =
                 crate::account_file::try_refresh_lock(&probe.live.profile.credential_home)?
             {
-                break lock;
+                break (lock, credentials, records);
             }
+            // Drop the home-wide lock before sleeping so concurrent metadata writers are never
+            // stalled while an OAuth refresh holds the per-profile refresh lock.
+            drop(lock);
             if std::time::Instant::now() >= lock_deadline {
                 return Ok(false);
             }

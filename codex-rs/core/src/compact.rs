@@ -362,6 +362,7 @@ async fn run_compact_task_inner_impl(
         turn_context.as_ref(),
         execution_auth.as_ref(),
         &history,
+        &step_context.turn_cancellation,
     ))
     .await?;
     let compaction_response = loop {

@@ -352,6 +352,7 @@ impl AccountRequestProcessor {
                     )
                     .await
                     .map_err(|err| invalid_request(err.to_string()))?;
+                self.sync_live_account_pool().await;
                 pool = self.get_account_pool_response().await?;
                 let strategy = self
                     .load_latest_config()
@@ -398,6 +399,7 @@ impl AccountRequestProcessor {
                     )
                     .await
                     .map_err(|err| invalid_request(err.to_string()))?;
+                self.sync_live_account_pool().await;
                 pool = self.get_account_pool_response().await?;
                 let strategy = self
                     .load_latest_config()
@@ -547,5 +549,16 @@ impl AccountRequestProcessor {
             .map_err(|_| internal_error("configuration update interrupted"))??;
         self.get_account_pool_response().await?;
         Ok(())
+    }
+
+    async fn sync_live_account_pool(&self) {
+        let Some(pool) = self.execution_account_pool.account_pool() else {
+            return;
+        };
+        let codex_home = self.load_latest_config().await.codex_home.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            codex_login::AccountRuntimeStateStore::new(codex_home).synchronize(&pool)
+        })
+        .await;
     }
 }

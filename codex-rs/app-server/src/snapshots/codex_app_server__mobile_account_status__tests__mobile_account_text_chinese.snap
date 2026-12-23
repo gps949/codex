@@ -50,6 +50,7 @@ Work · 当前 (@secret-w)
 /account overview
 /account refresh [all|<名称|@选择符>]
 /account enable|disable <名称|@选择符>
+/account priority <名称|@选择符> <数字>
 /account strategy smart|fill-first|earliest-reset|least-used
 /account warmup on|off
 /account resume on|off

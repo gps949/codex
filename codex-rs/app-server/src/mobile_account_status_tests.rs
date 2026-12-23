@@ -250,6 +250,7 @@ fn mobile_account_settings_explain_effective_controls() {
     /account overview
     /account refresh [all|<label|@selector>]
     /account enable|disable <label|@selector>
+    /account priority <label|@selector> <number>
     /account strategy smart|fill-first|earliest-reset|least-used
     /account warmup on|off
     /account resume on|off
